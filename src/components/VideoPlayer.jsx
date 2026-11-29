@@ -3,7 +3,7 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from 'lucide-react';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
-import { getExternalSubtitleIndex } from '../utils/videoTracks';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle } from '../utils/videoTracks';
 
 const MAX_HLS_RETRIES = 2;
 
@@ -58,12 +58,19 @@ export default function VideoPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isPip, setIsPip] = useState(false);
   const [subtitles, setSubtitles] = useState([]);
-  // Initial external track = API `default` flag, else first track
-  const getInitialExt = () => {
-    const d = extSubtitles.findIndex((s) => s.isDefault);
-    return d >= 0 ? d : 0;
-  };
-  const [selectedSubtitle, setSelectedSubtitle] = useState(() => (extSubtitles.length > 0 ? getInitialExt() : -1));
+  // Selected subtitle as { kind: 'hls' | 'ext', index } (null = off). Stored
+  // by identity, not list position: HLS manifest tracks are discovered after
+  // mount and are listed first, which used to shift a positional selection
+  // onto the wrong (unselected) HLS track and leave the screen blank.
+  // Initial external track = API `default` flag, else English, else first.
+  const [selectedSub, setSelectedSub] = useState(() => {
+    const i = pickInitialSubtitle(extSubtitles);
+    return i >= 0 ? { kind: 'ext', index: i } : null;
+  });
+  // True while the platform player owns the video (iOS native fullscreen,
+  // picture-in-picture) — the DOM overlay is invisible there, so the
+  // selected external <track> is rendered natively instead.
+  const [nativePresentation, setNativePresentation] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
   // ext index -> true when both proxied + raw URLs failed to load
@@ -74,7 +81,7 @@ export default function VideoPlayer({
   const activeExternalSubtitleRef = useRef(-1);
   const nativeFullscreenSubtitleRef = useRef(-1);
   const retriedRef = useRef({});
-  const initialExtRef = useRef(getInitialExt());
+  const initialExtRef = useRef(pickInitialSubtitle(extSubtitles));
   const [doubleTapSide, setDoubleTapSide] = useState(null);
   const hideControlsTimer = useRef(null);
   const containerRef = useRef(null);
@@ -91,6 +98,31 @@ export default function VideoPlayer({
   const lastVideoTouchRef = useRef(0);
   const isPlayingRef = useRef(false);
   const showControlsRef = useRef(true);
+
+  // Unified subtitle list: HLS manifest tracks first, then external VTT tracks.
+  // selectedSubtitle is the selection's index in this list (-1 = off), so
+  // exactly one language ever shows instead of all of them at once.
+  const subOptions = useMemo(() => {
+    const opts = [];
+    subtitles.forEach((s, i) => opts.push({
+      key: `hls-${i}`,
+      label: s.name || s.lang || `Track ${i + 1}`,
+      kind: 'hls',
+      index: i,
+    }));
+    extSubtitles.forEach((s, i) => opts.push({
+      key: `ext-${s.url}-${i}`,
+      label: s.label || (s.lang ? String(s.lang).toUpperCase() : `Subtitle ${i + 1}`),
+      kind: 'ext',
+      index: i,
+    }));
+    const seen = {};
+    return opts.map((o) => {
+      const n = (seen[o.label] = (seen[o.label] || 0) + 1);
+      return n > 1 ? { ...o, label: `${o.label} ${n}` } : o;
+    });
+  }, [subtitles, extSubtitles]);
+  const selectedSubtitle = findSubtitleOption(selectedSub, subOptions);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -168,7 +200,10 @@ export default function VideoPlayer({
         try {
           const res = await fetch(u);
           if (!res.ok) continue;
-          const entry = { status: 'ready', cues: parseVtt(await res.text()) };
+          const cues = parseVtt(await res.text());
+          // Unparseable payload: let the browser's own renderer try instead
+          if (!cues.length) console.warn(`[subs] "${sub?.label}" had no cues our parser understood — using native rendering`);
+          const entry = { status: cues.length ? 'ready' : 'empty', cues };
           if (cacheKey) {
             cueCache.set(cacheKey, entry);
             if (cueCache.size > 24) {
@@ -297,8 +332,9 @@ const initHls = useCallback(() => {
           setSubtitles(subs);
           const defaultIdx = subs.findIndex(s => s.default);
           if (defaultIdx >= 0) {
-            setSelectedSubtitle(defaultIdx);
-            lastSubtitleRef.current = defaultIdx;
+            const sel = { kind: 'hls', index: defaultIdx };
+            setSelectedSub(sel);
+            lastSubtitleRef.current = sel;
             hls.subtitleTrack = defaultIdx;
             // Only the HLS default may show — hide any external VTT tracks
             video.querySelectorAll('track').forEach((el) => {
@@ -331,8 +367,15 @@ const initHls = useCallback(() => {
       });
 
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_, data) => {
-        setSelectedSubtitle(data.id);
-        lastSubtitleRef.current = data.id;
+        if (data.id >= 0) {
+          const sel = { kind: 'hls', index: data.id };
+          setSelectedSub(sel);
+          lastSubtitleRef.current = sel;
+        } else {
+          // HLS subs turned off (e.g. because an external track was picked)
+          // must not clear an external selection.
+          setSelectedSub((prev) => (prev?.kind === 'hls' ? null : prev));
+        }
       });
 
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
@@ -492,16 +535,39 @@ const initHls = useCallback(() => {
     };
   }, []);
 
+  // Platform-owned presentation (iOS native fullscreen — entered by our button,
+  // by rotation, or by an in-app browser that forbids inline playback — and
+  // picture-in-picture) hides the DOM overlay, so render the selected
+  // external track natively for as long as it lasts.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const onNativeFullscreenEnd = () => {
-      if (nativeFullscreenSubtitleRef.current < 0) return;
+    const enter = () => {
+      const extIdx = activeExternalSubtitleRef.current;
+      setExtVisible(extIdx);
+      nativeFullscreenSubtitleRef.current = extIdx;
+      setNativePresentation(true);
+    };
+    const exit = () => {
       setExtVisible(-1);
       nativeFullscreenSubtitleRef.current = -1;
+      setNativePresentation(false);
     };
-    video.addEventListener('webkitendfullscreen', onNativeFullscreenEnd);
-    return () => video.removeEventListener('webkitendfullscreen', onNativeFullscreenEnd);
+    const onPresentationMode = () => {
+      if (video.webkitPresentationMode === 'inline') exit(); else enter();
+    };
+    video.addEventListener('webkitbeginfullscreen', enter);
+    video.addEventListener('webkitendfullscreen', exit);
+    video.addEventListener('enterpictureinpicture', enter);
+    video.addEventListener('leavepictureinpicture', exit);
+    video.addEventListener('webkitpresentationmodechanged', onPresentationMode);
+    return () => {
+      video.removeEventListener('webkitbeginfullscreen', enter);
+      video.removeEventListener('webkitendfullscreen', exit);
+      video.removeEventListener('enterpictureinpicture', enter);
+      video.removeEventListener('leavepictureinpicture', exit);
+      video.removeEventListener('webkitpresentationmodechanged', onPresentationMode);
+    };
   }, [setExtVisible]);
 
   const togglePlay = useCallback(() => {
@@ -622,32 +688,18 @@ const initHls = useCallback(() => {
     changePlaybackRate(speeds[nextIdx]);
   }, [playbackRate, changePlaybackRate]);
 
-  // Unified subtitle list: HLS manifest tracks first, then external VTT tracks.
-  // selectedSubtitle is an index into this list (-1 = off), so exactly one
-  // language ever shows instead of all of them at once.
-  const subOptions = useMemo(() => {    const opts = [];
-    subtitles.forEach((s, i) => opts.push({
-      key: `hls-${i}`,
-      label: s.name || s.lang || `Track ${i + 1}`,
-      kind: 'hls',
-      index: i,
-    }));
-    extSubtitles.forEach((s, i) => opts.push({
-      key: `ext-${s.url}-${i}`,
-      label: s.label || (s.lang ? String(s.lang).toUpperCase() : `Subtitle ${i + 1}`),
-      kind: 'ext',
-      index: i,
-    }));
-    const seen = {};
-    return opts.map((o) => {
-      const n = (seen[o.label] = (seen[o.label] || 0) + 1);
-      return n > 1 ? { ...o, label: `${o.label} ${n}` } : o;
-    });
-  }, [subtitles, extSubtitles]);
-
   useEffect(() => {
     activeExternalSubtitleRef.current = getExternalSubtitleIndex(selectedSubtitle, subOptions);
   }, [selectedSubtitle, subOptions]);
+
+  // If our parser came up empty for the selected external track, fall back
+  // to the browser's native cue renderer rather than showing nothing.
+  const activeExtIdx = getExternalSubtitleIndex(selectedSubtitle, subOptions);
+  const activeExtStatus = activeExtIdx >= 0 ? parsedTracks[activeExtIdx]?.status : null;
+  useEffect(() => {
+    if (nativePresentation || activeExtIdx < 0) return;
+    if (activeExtStatus === 'empty') setExtVisible(activeExtIdx);
+  }, [nativePresentation, activeExtIdx, activeExtStatus, setExtVisible]);
 
   const selectSubtitle = useCallback((optIdx) => {
     if (optIdx === -1) {
@@ -656,7 +708,7 @@ const initHls = useCallback(() => {
         hlsRef.current.subtitleDisplay = false;
       }
       setExtVisible(-1);
-      setSelectedSubtitle(-1);
+      setSelectedSub(null);
     } else {
       const opt = subOptions[optIdx];
       if (!opt) return;
@@ -670,27 +722,27 @@ const initHls = useCallback(() => {
           hlsRef.current.subtitleDisplay = false;
         }
         // Native stays hidden — the custom overlay renders the parsed cues
-        setExtVisible(-1);
+        // (unless our parser couldn't read this file: then native renders it)
+        setExtVisible(parsedTracks[opt.index]?.status === 'empty' ? opt.index : -1);
         ensureParsedCues(opt.index);
         // Confirm it actually loaded; auto-retry with the alternate URL on failure
         setTimeout(() => verifyTrack(opt.index), 4000);
       } else {
         return;
       }
-      lastSubtitleRef.current = optIdx;
-      setSelectedSubtitle(optIdx);
+      const sel = { kind: opt.kind, index: opt.index };
+      lastSubtitleRef.current = sel;
+      setSelectedSub(sel);
     }
     setShowSubtitleMenu(false);
-  }, [subOptions, subtitles, setExtVisible, verifyTrack, ensureParsedCues]);
+  }, [subOptions, subtitles, parsedTracks, setExtVisible, verifyTrack, ensureParsedCues]);
 
   // Quick toggle (CC button long-press behavior / 'C' key): off <-> last language
   const toggleSubtitlesQuick = useCallback(() => {
     if (!subOptions.length) return;
     if (selectedSubtitle === -1) {
-      const backTo = lastSubtitleRef.current != null && subOptions[lastSubtitleRef.current]
-        ? lastSubtitleRef.current
-        : 0;
-      selectSubtitle(backTo);
+      const backTo = findSubtitleOption(lastSubtitleRef.current, subOptions);
+      selectSubtitle(backTo >= 0 ? backTo : 0);
     } else {
       selectSubtitle(-1);
     }
@@ -1000,7 +1052,7 @@ const initHls = useCallback(() => {
       } ${
         isFullscreen ? '!rounded-none border-0' : ''
       } ${isFullscreen && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:rounded-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
-      style={{ '--cue-lift': `${showControls ? -CUE_LIFT_CONTROLS_VISIBLE : -CUE_LIFT_CONTROLS_HIDDEN}px` }}
+      style={{ '--cue-lift': nativePresentation ? '0px' : `${showControls ? -CUE_LIFT_CONTROLS_VISIBLE : -CUE_LIFT_CONTROLS_HIDDEN}px` }}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => isPlaying && setShowControls(false)}
       onTouchEnd={handleContainerTouchEnd}

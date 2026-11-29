@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getExternalSubtitleIndex } from './videoTracks.js';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle } from './videoTracks.js';
 
 test('identifies the selected external subtitle for native fullscreen', () => {
   const options = [
@@ -11,4 +11,21 @@ test('identifies the selected external subtitle for native fullscreen', () => {
   assert.equal(getExternalSubtitleIndex(1, options), 2);
   assert.equal(getExternalSubtitleIndex(0, options), -1);
   assert.equal(getExternalSubtitleIndex(-1, options), -1);
+});
+
+test('external selection survives HLS tracks being prepended', () => {
+  const sel = { kind: 'ext', index: 0 };
+  const before = [{ kind: 'ext', index: 0 }];
+  const after = [{ kind: 'hls', index: 0 }, { kind: 'hls', index: 1 }, { kind: 'ext', index: 0 }];
+  assert.equal(findSubtitleOption(sel, before), 0);
+  assert.equal(findSubtitleOption(sel, after), 2);
+  assert.equal(findSubtitleOption(null, after), -1);
+});
+
+test('initial subtitle prefers default, then English, then first', () => {
+  assert.equal(pickInitialSubtitle([]), -1);
+  assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { label: 'English' }]), 1);
+  assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { lang: 'en' }]), 1);
+  assert.equal(pickInitialSubtitle([{ label: 'English' }, { label: 'Spanish', isDefault: true }]), 1);
+  assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { label: 'Spanish' }]), 0);
 });
