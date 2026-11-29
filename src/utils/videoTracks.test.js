@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle } from './videoTracks.js';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex } from './videoTracks.js';
 
 test('identifies the selected external subtitle for native fullscreen', () => {
   const options = [
@@ -28,4 +28,16 @@ test('initial subtitle prefers default, then English, then first', () => {
   assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { lang: 'en' }]), 1);
   assert.equal(pickInitialSubtitle([{ label: 'English' }, { label: 'Spanish', isDefault: true }]), 1);
   assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { label: 'Spanish' }]), 0);
+});
+
+test('preferredAudioIndex picks Japanese for sub and English for dub', () => {
+  const tracks = [{ lang: 'en', name: 'English' }, { lang: 'ja', name: 'Japanese' }];
+  assert.equal(preferredAudioIndex(tracks, 'sub'), 1);
+  assert.equal(preferredAudioIndex(tracks, 'dub'), 0);
+  assert.equal(preferredAudioIndex([{ lang: 'eng' }, { lang: 'jpn' }], 'sub'), 1);
+  // untagged sub: anything not marked English
+  assert.equal(preferredAudioIndex([{ name: 'English' }, { name: 'Original' }], 'sub'), 1);
+  // single track or unknown mode: leave it alone
+  assert.equal(preferredAudioIndex([{ lang: 'en' }], 'sub'), -1);
+  assert.equal(preferredAudioIndex(tracks, null), -1);
 });

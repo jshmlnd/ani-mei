@@ -3,7 +3,7 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from 'lucide-react';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle } from '../utils/videoTracks';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex } from '../utils/videoTracks';
 
 const MAX_HLS_RETRIES = 2;
 
@@ -53,6 +53,29 @@ const IS_IOS = typeof navigator !== 'undefined' && (
 // draws them (iOS inline + native fullscreen, picture-in-picture). One track
 // per subtitle file, reused; every other one is disabled. Returns false when
 // the browser can't build cues, so the caller can fall back to the <track>.
+// On-screen subtitle diagnostics: open any page with `subdebug` in the URL
+// (remembered for the tab; `subdebug=0` turns it off). For debugging devices
+// without a console, e.g. an iPhone in an in-app browser.
+const SUB_DEBUG = (() => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const href = window.location.href;
+    if (/subdebug=0/i.test(href)) { window.sessionStorage.removeItem('subdebug'); return false; }
+    if (/subdebug/i.test(href)) window.sessionStorage.setItem('subdebug', '1');
+    return window.sessionStorage.getItem('subdebug') === '1';
+  } catch {
+    return /subdebug/i.test(window.location.href);
+  }
+})();
+const shortUrl = (u) => {
+  try {
+    const x = new URL(u, window.location.href);
+    return x.host + x.pathname.slice(0, 24);
+  } catch {
+    return String(u).slice(0, 40);
+  }
+};
+
 // Set once Safari's own HLS player fails to load a stream here, so later
 // episodes go straight to hls.js instead of waiting on another failure.
 let nativeHlsBroken = false;
@@ -111,6 +134,8 @@ export default function VideoPlayer({
   intro = null,
   outro = null,
   onStreamRefresh = null,
+  // 'sub' | 'dub' — which audio language to play when the stream has several
+  audioTrack = null,
 }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -160,6 +185,14 @@ export default function VideoPlayer({
   // Native HLS failed on this device: use hls.js (remembered for the session)
   const [nativeFailed, setNativeFailed] = useState(nativeHlsBroken);
   const nativeCleanupRef = useRef(null);
+  const engineRef = useRef('');
+  const dbgLogRef = useRef([]);
+  const [dbgSnap, setDbgSnap] = useState([]);
+  const dbg = useCallback((msg) => {
+    if (!SUB_DEBUG) return;
+    const t = new Date().toTimeString().slice(3, 8);
+    dbgLogRef.current = [...dbgLogRef.current.slice(-11), `${t} ${msg}`];
+  }, []);
   const lastSubtitleRef = useRef(null);
   const activeExternalSubtitleRef = useRef(-1);
   const nativeFullscreenSubtitleRef = useRef(-1);
@@ -283,8 +316,13 @@ export default function VideoPlayer({
       for (const u of tryUrls) {
         try {
           const res = await fetch(u);
-          if (!res.ok) continue;
-          const cues = parseVtt(await res.text());
+          if (!res.ok) {
+            dbg(`sub fetch HTTP ${res.status} ${shortUrl(u)}`);
+            continue;
+          }
+          const body = await res.text();
+          const cues = parseVtt(body);
+          dbg(`sub fetched ${body.length}B -> ${cues.length} cues (${shortUrl(u)})`);
           // Unparseable payload: let the browser's own renderer try instead
           if (!cues.length) console.warn(`[subs] "${sub?.label}" had no cues our parser understood — using native rendering`);
           const entry = { status: cues.length ? 'ready' : 'empty', cues };
@@ -296,13 +334,15 @@ export default function VideoPlayer({
           }
           setParsedTracks((p) => ({ ...p, [extIdx]: entry }));
           return;
-        } catch { /* try next URL */ }
+        } catch (e) {
+          dbg(`sub fetch failed: ${e?.message || e} ${shortUrl(u)}`);
+        }
       }
       console.warn(`[subs] "${sub?.label}" could not be parsed from any URL`);
       setFailedSubs((p) => (p[extIdx] ? p : { ...p, [extIdx]: true }));
       setParsedTracks((p) => ({ ...p, [extIdx]: { status: 'error', cues: [] } }));
     })();
-  }, [extSubtitles, failedSubs]);
+  }, [extSubtitles, failedSubs, dbg]);
 
   // On load, keep ALL native external cues hidden (the custom overlay renders
   // them instead) and kick off fetching+parsing for the initial track.
@@ -342,6 +382,8 @@ const initHls = useCallback(() => {
     // a failure falls back to hls.js in place instead of refetching the
     // stream (which would remount the player and fail again, forever).
     const playNatively = (v, onFail) => {
+      engineRef.current = 'native';
+      dbg('engine: native HLS');
       let settled = false;
       const cleanup = () => {
         settled = true;
@@ -361,6 +403,7 @@ const initHls = useCallback(() => {
         cleanup();
         if (!onFail) return; // no fallback: the generic error handler reports it
         console.warn('[VideoPlayer] native HLS failed — falling back to hls.js');
+        dbg(`native HLS failed (${v.error ? `code ${v.error.code}` : 'timeout'}) -> hls.js`);
         v.removeAttribute('src');
         v.load();
         onFail();
@@ -369,7 +412,30 @@ const initHls = useCallback(() => {
       const timer = setTimeout(fail, NATIVE_HLS_TIMEOUT_MS);
       v.addEventListener('loadedmetadata', onMeta);
       v.addEventListener('error', onErr);
-      nativeCleanupRef.current = cleanup;
+      // Safari exposes the HLS audio renditions as video.audioTracks
+      const list = v.audioTracks;
+      const pickNativeAudio = () => {
+        if (!list) return;
+        const tracks = [...list].map((t) => ({ lang: t.language, name: t.label }));
+        const i = preferredAudioIndex(tracks, audioTrack);
+        if (i < 0 || list[i].enabled) return;
+        dbg(`audio -> #${i} ${tracks[i].name || ''} [${tracks[i].lang || '?'}]`);
+        for (let k = 0; k < list.length; k++) list[k].enabled = k === i;
+      };
+      if (list?.addEventListener) {
+        list.addEventListener('addtrack', pickNativeAudio);
+        list.addEventListener('change', pickNativeAudio);
+      }
+      v.addEventListener('loadedmetadata', pickNativeAudio);
+      const cleanupMeta = cleanup;
+      nativeCleanupRef.current = () => {
+        cleanupMeta();
+        v.removeEventListener('loadedmetadata', pickNativeAudio);
+        if (list?.removeEventListener) {
+          list.removeEventListener('addtrack', pickNativeAudio);
+          list.removeEventListener('change', pickNativeAudio);
+        }
+      };
       v.src = src;
     };
 
@@ -430,6 +496,8 @@ const initHls = useCallback(() => {
         renditionReport: { playlistType: 'EVENT' },
       });
       hlsRef.current = hls;
+      engineRef.current = 'hls.js';
+      dbg('engine: hls.js');
 
       const playUrl = src; // already the Worker-proxied m3u8 when available
       hls.loadSource(playUrl);
@@ -514,6 +582,17 @@ const initHls = useCallback(() => {
         }
       });
 
+      const pickHlsAudio = () => {
+        const tracks = (hls.audioTracks || []).map((t) => ({ lang: t.lang, name: t.name }));
+        const i = preferredAudioIndex(tracks, audioTrack);
+        if (i >= 0 && hls.audioTrack !== i) {
+          dbg(`audio -> #${i} ${tracks[i].name || ''} [${tracks[i].lang || '?'}]`);
+          hls.audioTrack = i;
+        }
+      };
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, pickHlsAudio);
+      hls.on(Hls.Events.MANIFEST_PARSED, pickHlsAudio);
+
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
         setQuality(data.level);
       });
@@ -588,7 +667,7 @@ const initHls = useCallback(() => {
       setError('Your browser does not support HLS video playback');
       setIsLoading(false);
     }
-  }, [onStreamRefresh, src, nativeFailed]);
+  }, [onStreamRefresh, src, nativeFailed, dbg, audioTrack]);
 
   useEffect(() => {
     const t = setTimeout(initHls, 0);
@@ -687,7 +766,22 @@ const initHls = useCallback(() => {
     if (!video) return;
     const enter = () => {
       setNativePresentation(true);
-      if (IS_IOS) return; // already native on iOS
+      dbg(`native presentation: ${video.webkitPresentationMode || 'fullscreen/pip'}`);
+      if (IS_IOS) {
+        // Already native on iOS — but the platform player may reset track
+        // modes when it takes over, so put the selected one back.
+        const reassert = () => {
+          const extIdx = activeExternalSubtitleRef.current;
+          const parsed = extIdx >= 0 ? parsedTracksRef.current[extIdx] : null;
+          if (parsed?.status !== 'ready') return;
+          const before = [...video.textTracks].map((t) => t.mode[0]).join('');
+          showNativeCues(video, nativeCueTracksRef, extSubtitlesRef.current[extIdx], parsed.cues);
+          dbg(`reassert subs: ${before} -> ${[...video.textTracks].map((t) => t.mode[0]).join('')}`);
+        };
+        setTimeout(reassert, 300);
+        setTimeout(reassert, 1500);
+        return;
+      }
       const extIdx = activeExternalSubtitleRef.current;
       const parsed = extIdx >= 0 ? parsedTracksRef.current[extIdx] : null;
       if (parsed?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitlesRef.current[extIdx], parsed.cues)) {
@@ -699,6 +793,7 @@ const initHls = useCallback(() => {
     };
     const exit = () => {
       setNativePresentation(false);
+      dbg('native presentation ended');
       if (IS_IOS) return;
       setExtVisible(-1);
       hideNativeCues(nativeCueTracksRef);
@@ -719,7 +814,40 @@ const initHls = useCallback(() => {
       video.removeEventListener('leavepictureinpicture', exit);
       video.removeEventListener('webkitpresentationmodechanged', onPresentationMode);
     };
-  }, [setExtVisible]);
+  }, [setExtVisible, dbg]);
+
+  // Diagnostics snapshot (only with `subdebug` in the URL)
+  useEffect(() => {
+    if (!SUB_DEBUG) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const onChange = () => dbg(`track modes: ${[...video.textTracks].map((t) => `${t.label || '?'}=${t.mode}`).join(', ')}`);
+    video.textTracks.addEventListener('change', onChange);
+    const tick = () => {
+      const els = [...video.querySelectorAll('track')];
+      const lines = [
+        `ios=${IS_IOS} mse=${Hls.isSupported()} nativeHls=${video.canPlayType('application/vnd.apple.mpegurl') || 'no'} engine=${engineRef.current || '-'}`,
+        `mode=${video.webkitPresentationMode || '-'} t=${video.currentTime.toFixed(1)} ready=${video.readyState}`,
+        `ext subs: ${extSubtitlesRef.current.length} | selected ext #${activeExternalSubtitleRef.current}`,
+        ...extSubtitlesRef.current.map((sub, i) => {
+          const p = parsedTracksRef.current[i];
+          return `  #${i} ${sub.label} [${sub.lang}] ${p ? `${p.status} ${p.cues.length} cues` : 'not fetched'} <track> ready=${els[i]?.track ? els[i].readyState : '-'} ${shortUrl(sub.proxiedUrl || sub.url)}`;
+        }),
+        `audio: ${video.audioTracks ? [...video.audioTracks].map((t) => `${t.label || '?'}[${t.language || '?'}]${t.enabled ? '*' : ''}`).join(', ') || 'none' : 'n/a'}${hlsRef.current ? ` | hls.js ${(hlsRef.current.audioTracks || []).map((t, i) => `${t.name}[${t.lang || '?'}]${i === hlsRef.current.audioTrack ? '*' : ''}`).join(', ')}` : ''}`,
+        'textTracks:',
+        ...[...video.textTracks].map((t) => `  ${t.kind}/${t.label || '?'} ${t.mode} cues=${t.cues ? t.cues.length : '-'} active=${t.activeCues ? t.activeCues.length : '-'}`),
+        'log:',
+        ...dbgLogRef.current,
+      ];
+      setDbgSnap(lines);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => {
+      clearInterval(id);
+      video.textTracks.removeEventListener('change', onChange);
+    };
+  }, [dbg]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -1256,6 +1384,12 @@ const initHls = useCallback(() => {
           hidden — this overlay is the only thing that paints ext tracks. */}
       {showOverlay && (
         <SubtitleOverlay cues={overlayEntry.cues} currentTime={currentTime} />
+      )}
+
+      {SUB_DEBUG && (
+        <pre className="pointer-events-none absolute left-1 top-1 z-30 max-h-[85%] max-w-[95%] overflow-hidden whitespace-pre-wrap break-all rounded bg-black/80 p-1.5 font-mono text-[9px] leading-tight text-lime-300">
+          {dbgSnap.join('\n')}
+        </pre>
       )}
 
       {/* Skip intro / outro */}
