@@ -361,18 +361,16 @@ h1, h2, h3, h4, h5, h6 {
   transform: translateY(var(--cue-lift, -112px)) !important;
 }
 
-/* iPhone "fullscreen": the player fills the viewport (no element Fullscreen
-   API there, and the native player would hide our subtitle overlay). */
-.video-player.vp-pseudo-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  width: 100vw;
-  height: 100vh;
-  height: 100dvh;
-  max-width: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+/* Natively drawn cues (iOS) in the site's subtitle style. */
+.video-player video::cue {
+  color: #ffb6d5;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+/* Inline the default cue size (5% of video height) is unreadable on a phone;
+   in native fullscreen / PiP the platform's own sizing is fine. */
+.video-player:not(.vp-native) video::cue {
+  font-size: 15px;
 }
