@@ -26,11 +26,16 @@ export default function SubtitleOverlay({ cues, currentTime }) {
   if (!active.length) return null;
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-1.5 px-6 text-center">
+    // translateZ gives the overlay its own compositing layer: iOS Safari can
+    // otherwise paint the hardware video layer on top of it.
+    <div
+      className="pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-1.5 px-6 text-center"
+      style={{ transform: 'translateZ(0)', WebkitTransform: 'translateZ(0)' }}
+    >
       {active.map((cue, ci) => (
         <div
           key={`${cue.start}-${ci}`}
-          className="animate-fade-in rounded-xl bg-black/35 px-4 py-1.5 backdrop-blur-[2px]"
+          className="animate-fade-in rounded-xl bg-black/35 px-4 py-1.5"
           style={{
             animationDuration: '0.18s',
             textAlign: cue.align === 'left' ? 'left' : cue.align === 'right' ? 'right' : 'center',
