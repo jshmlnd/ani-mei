@@ -82,7 +82,18 @@ let nativeHlsBroken = false;
 const NATIVE_HLS_TIMEOUT_MS = 12000;
 
 function showNativeCues(video, tracksRef, sub, cues) {
-  if (typeof VTTCue === 'undefined' || !video.addTextTrack) return false;
+  const track = fillCueTrack(video, tracksRef, sub, cues);
+  if (!track) return false;
+  tracksRef.current.forEach((e) => {
+    if (e.track !== track && e.track.mode !== 'disabled') e.track.mode = 'disabled';
+  });
+  track.mode = 'showing';
+  return true;
+}
+
+// Create/refill the script track for `sub` without changing which track shows.
+function fillCueTrack(video, tracksRef, sub, cues) {
+  if (typeof VTTCue === 'undefined' || !video.addTextTrack) return null;
   try {
     const key = sub?.proxiedUrl || sub?.url || 'default';
     let entry = tracksRef.current.get(key);
@@ -91,9 +102,6 @@ function showNativeCues(video, tracksRef, sub, cues) {
       entry = { track, cues: null };
       tracksRef.current.set(key, entry);
     }
-    tracksRef.current.forEach((e) => {
-      if (e !== entry && e.track.mode !== 'disabled') e.track.mode = 'disabled';
-    });
     const { track } = entry;
     // hls.js clears the cues of every text track on the element when it
     // attaches/loads, so refill whenever the track no longer holds them all.
@@ -104,11 +112,11 @@ function showNativeCues(video, tracksRef, sub, cues) {
       }
       for (const c of cues) track.addCue(new VTTCue(c.start, c.end, cueToVttText(c)));
       entry.cues = cues;
+      if (track.mode === 'hidden') track.mode = 'disabled';
     }
-    track.mode = 'showing';
-    return true;
+    return track;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -767,21 +775,7 @@ const initHls = useCallback(() => {
     const enter = () => {
       setNativePresentation(true);
       dbg(`native presentation: ${video.webkitPresentationMode || 'fullscreen/pip'}`);
-      if (IS_IOS) {
-        // Already native on iOS — but the platform player may reset track
-        // modes when it takes over, so put the selected one back.
-        const reassert = () => {
-          const extIdx = activeExternalSubtitleRef.current;
-          const parsed = extIdx >= 0 ? parsedTracksRef.current[extIdx] : null;
-          if (parsed?.status !== 'ready') return;
-          const before = [...video.textTracks].map((t) => t.mode[0]).join('');
-          showNativeCues(video, nativeCueTracksRef, extSubtitlesRef.current[extIdx], parsed.cues);
-          dbg(`reassert subs: ${before} -> ${[...video.textTracks].map((t) => t.mode[0]).join('')}`);
-        };
-        setTimeout(reassert, 300);
-        setTimeout(reassert, 1500);
-        return;
-      }
+      if (IS_IOS) return; // the iOS track-sync effect keeps subtitles on
       const extIdx = activeExternalSubtitleRef.current;
       const parsed = extIdx >= 0 ? parsedTracksRef.current[extIdx] : null;
       if (parsed?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitlesRef.current[extIdx], parsed.cues)) {
@@ -837,7 +831,7 @@ const initHls = useCallback(() => {
         'textTracks:',
         ...[...video.textTracks].map((t) => `  ${t.kind}/${t.label || '?'} ${t.mode} cues=${t.cues ? t.cues.length : '-'} active=${t.activeCues ? t.activeCues.length : '-'}`),
         'log:',
-        ...dbgLogRef.current,
+        ...dbgLogRef.current.slice(-6),
       ];
       setDbgSnap(lines);
     };
@@ -971,27 +965,79 @@ const initHls = useCallback(() => {
   }, [nativePresentation, activeExtIdx, activeExtStatus, setExtVisible]);
 
   // iOS: the browser draws the selected external track itself — inline, in
-  // native fullscreen and in picture-in-picture alike — from our parsed cues.
-  // If we couldn't fetch/parse the file, let Safari load the <track> instead.
+  // native fullscreen and in picture-in-picture alike. Safari also exposes an
+  // in-band captions track from the stream (usually empty) and its automatic
+  // caption selection switches that one on and ours off, leaving the screen
+  // blank. So keep re-asserting: ours showing, any other showing one off.
+  // Our <track> element is preferred once loaded; until then (or if it
+  // fails) a script track built from our parsed cues.
   const activeExtEntry = activeExtIdx >= 0 ? parsedTracks[activeExtIdx] : null;
   useEffect(() => {
     if (!IS_IOS) return;
     const video = videoRef.current;
     if (!video) return;
-    const sync = () => {
-      if (activeExtEntry?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitles[activeExtIdx], activeExtEntry.cues)) {
-        setExtVisible(-1);
-        return;
+    const els = () => [...video.querySelectorAll('track')];
+    let budget = 60; // stop fighting the platform if it insists
+    const pickTrack = () => {
+      if (activeExtIdx < 0) return null;
+      const el = els()[activeExtIdx];
+      if (el?.track && el.readyState === 2 && el.track.cues?.length) return el.track;
+      if (activeExtEntry?.status === 'ready') {
+        const t = fillCueTrack(video, nativeCueTracksRef, extSubtitles[activeExtIdx], activeExtEntry.cues);
+        if (t) return t;
       }
-      hideNativeCues(nativeCueTracksRef);
-      const fallback = activeExtIdx >= 0 && activeExtEntry && activeExtEntry.status !== 'loading';
-      setExtVisible(fallback ? activeExtIdx : -1);
+      return el?.track || null;
     };
-    sync();
-    // hls.js wipes cues while (re)attaching — refill once the new load is in
-    video.addEventListener('loadedmetadata', sync);
-    return () => video.removeEventListener('loadedmetadata', sync);
-  }, [activeExtIdx, activeExtEntry, extSubtitles, setExtVisible]);
+    const enforce = (why) => {
+      if (budget <= 0) return;
+      const ours = new Set(els().map((el) => el.track).filter(Boolean));
+      const scripted = new Set([...nativeCueTracksRef.current.values()].map((e) => e.track));
+      const want = pickTrack();
+      const changes = [];
+      for (const t of video.textTracks) {
+        if (t === want) {
+          if (t.mode !== 'showing') { t.mode = 'showing'; changes.push(`${t.label || '?'}:on`); }
+        } else if (ours.has(t)) {
+          // keep our other <track>s loaded but invisible
+          if (t.mode !== 'hidden') { t.mode = 'hidden'; changes.push(`${t.label || '?'}:hidden`); }
+        } else if (scripted.has(t)) {
+          if (t.mode !== 'disabled') { t.mode = 'disabled'; changes.push(`script/${t.label || '?'}:off`); }
+        } else if (t.mode === 'showing' && t.kind !== 'metadata' && want) {
+          t.mode = 'disabled';
+          changes.push(`${t.kind}/${t.label || '?'}:off`);
+        }
+      }
+      if (changes.length) {
+        budget -= 1;
+        dbg(`subs ${why}: ${changes.join(' ')}${budget <= 0 ? ' (giving up)' : ''}`);
+      }
+    };
+    const onChange = () => enforce('change');
+    const onAdd = () => enforce('addtrack');
+    const onMeta = () => enforce('loadedmetadata');
+    const onFs = () => {
+      enforce('fullscreen');
+      setTimeout(() => enforce('fullscreen+0.3s'), 300);
+      setTimeout(() => enforce('fullscreen+1.5s'), 1500);
+    };
+    const onTrackLoad = () => enforce('track loaded');
+    enforce('select');
+    video.textTracks.addEventListener('change', onChange);
+    video.textTracks.addEventListener('addtrack', onAdd);
+    video.addEventListener('loadedmetadata', onMeta);
+    video.addEventListener('webkitbeginfullscreen', onFs);
+    video.addEventListener('webkitpresentationmodechanged', onFs);
+    const trackEls = els();
+    trackEls.forEach((el) => el.addEventListener('load', onTrackLoad));
+    return () => {
+      video.textTracks.removeEventListener('change', onChange);
+      video.textTracks.removeEventListener('addtrack', onAdd);
+      video.removeEventListener('loadedmetadata', onMeta);
+      video.removeEventListener('webkitbeginfullscreen', onFs);
+      video.removeEventListener('webkitpresentationmodechanged', onFs);
+      trackEls.forEach((el) => el.removeEventListener('load', onTrackLoad));
+    };
+  }, [activeExtIdx, activeExtEntry, extSubtitles, dbg]);
 
   const selectSubtitle = useCallback((optIdx) => {
     if (optIdx === -1) {
