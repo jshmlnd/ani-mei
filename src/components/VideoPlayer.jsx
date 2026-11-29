@@ -3,7 +3,7 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from 'lucide-react';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle } from '../utils/videoTracks';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex } from '../utils/videoTracks';
 
 const MAX_HLS_RETRIES = 2;
 
@@ -134,6 +134,8 @@ export default function VideoPlayer({
   intro = null,
   outro = null,
   onStreamRefresh = null,
+  // 'sub' | 'dub' — which audio language to play when the stream has several
+  audioTrack = null,
 }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -410,7 +412,30 @@ const initHls = useCallback(() => {
       const timer = setTimeout(fail, NATIVE_HLS_TIMEOUT_MS);
       v.addEventListener('loadedmetadata', onMeta);
       v.addEventListener('error', onErr);
-      nativeCleanupRef.current = cleanup;
+      // Safari exposes the HLS audio renditions as video.audioTracks
+      const list = v.audioTracks;
+      const pickNativeAudio = () => {
+        if (!list) return;
+        const tracks = [...list].map((t) => ({ lang: t.language, name: t.label }));
+        const i = preferredAudioIndex(tracks, audioTrack);
+        if (i < 0 || list[i].enabled) return;
+        dbg(`audio -> #${i} ${tracks[i].name || ''} [${tracks[i].lang || '?'}]`);
+        for (let k = 0; k < list.length; k++) list[k].enabled = k === i;
+      };
+      if (list?.addEventListener) {
+        list.addEventListener('addtrack', pickNativeAudio);
+        list.addEventListener('change', pickNativeAudio);
+      }
+      v.addEventListener('loadedmetadata', pickNativeAudio);
+      const cleanupMeta = cleanup;
+      nativeCleanupRef.current = () => {
+        cleanupMeta();
+        v.removeEventListener('loadedmetadata', pickNativeAudio);
+        if (list?.removeEventListener) {
+          list.removeEventListener('addtrack', pickNativeAudio);
+          list.removeEventListener('change', pickNativeAudio);
+        }
+      };
       v.src = src;
     };
 
@@ -557,6 +582,17 @@ const initHls = useCallback(() => {
         }
       });
 
+      const pickHlsAudio = () => {
+        const tracks = (hls.audioTracks || []).map((t) => ({ lang: t.lang, name: t.name }));
+        const i = preferredAudioIndex(tracks, audioTrack);
+        if (i >= 0 && hls.audioTrack !== i) {
+          dbg(`audio -> #${i} ${tracks[i].name || ''} [${tracks[i].lang || '?'}]`);
+          hls.audioTrack = i;
+        }
+      };
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, pickHlsAudio);
+      hls.on(Hls.Events.MANIFEST_PARSED, pickHlsAudio);
+
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
         setQuality(data.level);
       });
@@ -631,7 +667,7 @@ const initHls = useCallback(() => {
       setError('Your browser does not support HLS video playback');
       setIsLoading(false);
     }
-  }, [onStreamRefresh, src, nativeFailed, dbg]);
+  }, [onStreamRefresh, src, nativeFailed, dbg, audioTrack]);
 
   useEffect(() => {
     const t = setTimeout(initHls, 0);
@@ -797,6 +833,7 @@ const initHls = useCallback(() => {
           const p = parsedTracksRef.current[i];
           return `  #${i} ${sub.label} [${sub.lang}] ${p ? `${p.status} ${p.cues.length} cues` : 'not fetched'} <track> ready=${els[i]?.track ? els[i].readyState : '-'} ${shortUrl(sub.proxiedUrl || sub.url)}`;
         }),
+        `audio: ${video.audioTracks ? [...video.audioTracks].map((t) => `${t.label || '?'}[${t.language || '?'}]${t.enabled ? '*' : ''}`).join(', ') || 'none' : 'n/a'}${hlsRef.current ? ` | hls.js ${(hlsRef.current.audioTracks || []).map((t, i) => `${t.name}[${t.lang || '?'}]${i === hlsRef.current.audioTrack ? '*' : ''}`).join(', ')}` : ''}`,
         'textTracks:',
         ...[...video.textTracks].map((t) => `  ${t.kind}/${t.label || '?'} ${t.mode} cues=${t.cues ? t.cues.length : '-'} active=${t.activeCues ? t.activeCues.length : '-'}`),
         'log:',

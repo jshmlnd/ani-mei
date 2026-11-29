@@ -23,3 +23,20 @@ export function pickInitialSubtitle(extSubtitles) {
   const en = extSubtitles.findIndex(isEnglish);
   return en >= 0 ? en : 0;
 }
+
+// A SUB stream can carry both the Japanese and the English (dub) audio.
+// hls.js honours the playlist's DEFAULT rendition, but Safari's own player
+// picks the one matching the phone's language — English on most phones, so
+// SUB played the dub. Pick the audio for the selected track explicitly.
+const JA_AUDIO = (lang, name) => /^(ja|jpn)\b/i.test(lang || '') || /japan|日本/i.test(name || '');
+const EN_AUDIO = (lang, name) => /^(en|eng)\b/i.test(lang || '') || /english|dub/i.test(name || '');
+export function preferredAudioIndex(tracks, audioTrack) {
+  if (!tracks?.length || tracks.length < 2) return -1;
+  const want = audioTrack === 'dub' ? EN_AUDIO : audioTrack === 'sub' ? JA_AUDIO : null;
+  if (!want) return -1;
+  const i = tracks.findIndex((t) => want(t.lang, t.name));
+  if (i >= 0) return i;
+  // SUB with no language tags: anything that isn't marked English
+  if (audioTrack === 'sub') return tracks.findIndex((t) => !EN_AUDIO(t.lang, t.name));
+  return -1;
+}

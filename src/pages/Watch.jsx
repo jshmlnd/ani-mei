@@ -202,6 +202,7 @@ export default function Watch() {
                   poster={anime.bannerImage || anime.coverImage?.large || anime.poster}
                   title={`${title} - Episode ${episode}`}
                   onStreamRefresh={fetchStream}
+                  audioTrack={effectiveTrack}
                 />
               </div>
             )}
