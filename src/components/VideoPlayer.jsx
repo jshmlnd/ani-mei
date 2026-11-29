@@ -42,22 +42,39 @@ function cueToVttText(cue) {
     .join('\n');
 }
 
-// Show parsed cues through a script-created TextTrack (for the platform
-// player: iOS native fullscreen / picture-in-picture). Returns false when the
-// browser can't build cues, so the caller can fall back to the <track> element.
-function showNativeCues(video, trackRef, cues) {
+// iOS / iPadOS (iPadOS reports a Mac UA but has touch). Every iOS browser
+// is WebKit, so this covers Chrome/Firefox on iPhone too.
+const IS_IOS = typeof navigator !== 'undefined' && (
+  /iP(hone|od|ad)/.test(navigator.userAgent || '') ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+);
+
+// Show parsed cues through a script-created TextTrack, so the browser itself
+// draws them (iOS inline + native fullscreen, picture-in-picture). One track
+// per subtitle file, reused; every other one is disabled. Returns false when
+// the browser can't build cues, so the caller can fall back to the <track>.
+function showNativeCues(video, tracksRef, sub, cues) {
   if (typeof VTTCue === 'undefined' || !video.addTextTrack) return false;
   try {
-    let track = trackRef.current;
-    if (!track) {
-      track = video.addTextTrack('subtitles', 'Subtitles', 'en');
-      trackRef.current = track;
+    const key = sub?.proxiedUrl || sub?.url || 'default';
+    let entry = tracksRef.current.get(key);
+    if (!entry) {
+      const track = video.addTextTrack('subtitles', sub?.label || 'Subtitles', langCodeFor(sub || {}));
+      entry = { track, cues: null };
+      tracksRef.current.set(key, entry);
     }
-    track.mode = 'hidden';
-    if (track.cues) {
-      for (let i = track.cues.length - 1; i >= 0; i--) track.removeCue(track.cues[i]);
+    tracksRef.current.forEach((e) => {
+      if (e !== entry && e.track.mode !== 'disabled') e.track.mode = 'disabled';
+    });
+    const { track } = entry;
+    if (entry.cues !== cues) {
+      track.mode = 'hidden';
+      if (track.cues) {
+        for (let i = track.cues.length - 1; i >= 0; i--) track.removeCue(track.cues[i]);
+      }
+      for (const c of cues) track.addCue(new VTTCue(c.start, c.end, cueToVttText(c)));
+      entry.cues = cues;
     }
-    for (const c of cues) track.addCue(new VTTCue(c.start, c.end, cueToVttText(c)));
     track.mode = 'showing';
     return true;
   } catch {
@@ -65,17 +82,19 @@ function showNativeCues(video, trackRef, cues) {
   }
 }
 
-function hideNativeCues(trackRef) {
-  const track = trackRef.current;
-  if (track) {
-    try { track.mode = 'disabled'; } catch { /* ignore */ }
-  }
+function hideNativeCues(tracksRef) {
+  tracksRef.current.forEach((e) => {
+    try { if (e.track.mode !== 'disabled') e.track.mode = 'disabled'; } catch { /* ignore */ }
+  });
 }
 
 // Native (<track>) cue lift in px from the bottom of the video.
 // Controls hidden -> bottom-28 (112px); controls visible -> above the control bar.
 const CUE_LIFT_CONTROLS_VISIBLE = 128;
 const CUE_LIFT_CONTROLS_HIDDEN = 112;
+// iOS draws cues natively over the video itself (no overlay), so only clear
+// the phone-sized control bar while it is showing.
+const CUE_LIFT_IOS_CONTROLS_VISIBLE = 72;
 
 export default function VideoPlayer({
   src,
@@ -95,12 +114,6 @@ export default function VideoPlayer({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  // iPhone has no element Fullscreen API: its only option is the native
-  // player (webkitEnterFullscreen), which hides our subtitle overlay and has
-  // to render cues itself (unreliable with hls.js/ManagedMediaSource). Fill
-  // the viewport with the player instead so the overlay and controls stay.
-  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
-  const fullscreenActive = isFullscreen || isPseudoFullscreen;
   const [showControls, setShowControls] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -129,12 +142,14 @@ export default function VideoPlayer({
   // ext index -> { status: 'loading' | 'ready' | 'error', cues: [] } for the custom renderer
   const [parsedTracks, setParsedTracks] = useState({});
   const parsedTracksRef = useRef(parsedTracks);
+  const extSubtitlesRef = useRef(extSubtitles);
   useEffect(() => {
     parsedTracksRef.current = parsedTracks;
-  }, [parsedTracks]);
-  // Script-created TextTrack fed from our parsed cues, used while the platform
-  // player owns the video. Doesn't depend on the <track> element's own load.
-  const nativeCueTrackRef = useRef(null);
+    extSubtitlesRef.current = extSubtitles;
+  }, [parsedTracks, extSubtitles]);
+  // Script-created TextTracks fed from our parsed cues (subtitle url -> entry),
+  // drawn by the browser itself. Don't depend on the <track> element's load.
+  const nativeCueTracksRef = useRef(new Map());
   const lastSubtitleRef = useRef(null);
   const activeExternalSubtitleRef = useRef(-1);
   const nativeFullscreenSubtitleRef = useRef(-1);
@@ -222,8 +237,9 @@ export default function VideoPlayer({
         retriedRef.current[extIdx] = true;
         console.warn(`[subs] "${sub?.label}" failed to load, retrying with alternate URL`);
         el.setAttribute('src', alt);
-        // Keep native hidden — the custom overlay renders cues, never the browser
-        track.mode = 'hidden';
+        // Keep native hidden — the overlay renders cues — unless this <track>
+        // is the one being shown (iOS fallback).
+        track.mode = track.mode === 'showing' ? 'showing' : 'hidden';
         setTimeout(() => check(1), 4000);
       } else {
         console.warn(`[subs] "${sub?.label}" failed to load from ${currentSrc}`);
@@ -286,11 +302,14 @@ export default function VideoPlayer({
     if (!video || extSubtitles.length === 0) return;
     const initial = initialExtRef.current;
     let timer = null;
+    ensureParsedCues(initial);
     const apply = () => {
-      video.querySelectorAll('track').forEach((el) => {
-        if (el.track) el.track.mode = 'hidden';
-      });
-      ensureParsedCues(initial);
+      // iOS draws subtitles natively; its sync effect owns the track modes
+      if (!IS_IOS) {
+        video.querySelectorAll('track').forEach((el) => {
+          if (el.track) el.track.mode = 'hidden';
+        });
+      }
       // Confirm the underlying track loaded; auto-retry with alternate URL on failure
       timer = setTimeout(() => verifyTrack(initial), 4000);
     };
@@ -307,6 +326,24 @@ export default function VideoPlayer({
 
 const initHls = useCallback(() => {
     const video = videoRef.current;
+
+    const playNatively = (v) => {
+      v.src = src;
+      v.addEventListener('loadedmetadata', () => {
+        hlsStartedRef.current = true;
+        setIsLoading(false);
+        v.play().catch(() => {});
+      }, { once: true });
+      // Expired upstream URL: ask for a fresh stream once, like the hls.js path
+      v.addEventListener('error', () => {
+        if (onStreamRefresh && !streamRefreshRef.current && !hlsStartedRef.current) {
+          streamRefreshRef.current = true;
+          setError('Refreshing stream source...');
+          setIsLoading(true);
+          onStreamRefresh();
+        }
+      }, { once: true });
+    };
 
     if (!video) return;
 
@@ -326,6 +363,14 @@ const initHls = useCallback(() => {
     if (!isHlsSrc) {
       setError('Stream format not supported on this server — try a different server');
       setIsLoading(false);
+      return;
+    }
+
+    // iOS: let Safari play HLS itself. Its native fullscreen player (the only
+    // real fullscreen on iPhone) reliably draws subtitle tracks for native
+    // playback, unlike hls.js on ManagedMediaSource.
+    if (IS_IOS && video.canPlayType('application/vnd.apple.mpegurl')) {
+      playNatively(video);
       return;
     }
 
@@ -504,13 +549,8 @@ const initHls = useCallback(() => {
         }
       });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // No MSE (iOS before 17.1, some in-app browsers): Safari plays HLS itself.
-      video.src = src;
-      const onMeta = () => {
-        setIsLoading(false);
-        video.play().catch(() => {});
-      };
-      video.addEventListener('loadedmetadata', onMeta, { once: true });
+      // No MSE (older Safari, some in-app browsers): Safari plays HLS itself.
+      playNatively(video);
     } else {
       setError('Your browser does not support HLS video playback');
       setIsLoading(false);
@@ -609,21 +649,23 @@ const initHls = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     const enter = () => {
+      setNativePresentation(true);
+      if (IS_IOS) return; // already native on iOS
       const extIdx = activeExternalSubtitleRef.current;
       const parsed = extIdx >= 0 ? parsedTracksRef.current[extIdx] : null;
-      if (parsed?.status === 'ready' && showNativeCues(video, nativeCueTrackRef, parsed.cues)) {
+      if (parsed?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitlesRef.current[extIdx], parsed.cues)) {
         setExtVisible(-1);
       } else {
         setExtVisible(extIdx);
       }
       nativeFullscreenSubtitleRef.current = extIdx;
-      setNativePresentation(true);
     };
     const exit = () => {
-      setExtVisible(-1);
-      hideNativeCues(nativeCueTrackRef);
-      nativeFullscreenSubtitleRef.current = -1;
       setNativePresentation(false);
+      if (IS_IOS) return;
+      setExtVisible(-1);
+      hideNativeCues(nativeCueTracksRef);
+      nativeFullscreenSubtitleRef.current = -1;
     };
     const onPresentationMode = () => {
       if (video.webkitPresentationMode === 'inline') exit(); else enter();
@@ -641,16 +683,6 @@ const initHls = useCallback(() => {
       video.removeEventListener('webkitpresentationmodechanged', onPresentationMode);
     };
   }, [setExtVisible]);
-
-  // Pseudo-fullscreen: stop the page behind from scrolling.
-  useEffect(() => {
-    if (!isPseudoFullscreen) return;
-    const { overflow } = document.body.style;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = overflow;
-    };
-  }, [isPseudoFullscreen]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -687,11 +719,6 @@ const initHls = useCallback(() => {
     const video = videoRef.current;
     if (!container && !video) return;
 
-    if (isPseudoFullscreen) {
-      setIsPseudoFullscreen(false);
-      return;
-    }
-
     const isFs = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
 
     if (isFs) {
@@ -726,10 +753,16 @@ const initHls = useCallback(() => {
       }
     }
 
-    // iPhone: no element fullscreen. Fill the viewport instead of handing the
-    // video to the native player, so our subtitles and controls stay visible.
-    setIsPseudoFullscreen(true);
-  }, [isPseudoFullscreen]);
+    // iPhone: no element fullscreen, only the native player (true fullscreen,
+    // rotates to landscape). Subtitles are already native tracks on iOS.
+    if (video && video.webkitEnterFullscreen) {
+      try {
+        video.webkitEnterFullscreen();
+      } catch {
+        // ignore (e.g. metadata not loaded yet)
+      }
+    }
+  }, []);
 
   const changeQuality = useCallback((levelIndex) => {
     if (hlsRef.current) {
@@ -768,9 +801,26 @@ const initHls = useCallback(() => {
   const activeExtIdx = getExternalSubtitleIndex(selectedSubtitle, subOptions);
   const activeExtStatus = activeExtIdx >= 0 ? parsedTracks[activeExtIdx]?.status : null;
   useEffect(() => {
-    if (nativePresentation || activeExtIdx < 0) return;
+    if (IS_IOS || nativePresentation || activeExtIdx < 0) return;
     if (activeExtStatus === 'empty') setExtVisible(activeExtIdx);
   }, [nativePresentation, activeExtIdx, activeExtStatus, setExtVisible]);
+
+  // iOS: the browser draws the selected external track itself — inline, in
+  // native fullscreen and in picture-in-picture alike — from our parsed cues.
+  // If we couldn't fetch/parse the file, let Safari load the <track> instead.
+  const activeExtEntry = activeExtIdx >= 0 ? parsedTracks[activeExtIdx] : null;
+  useEffect(() => {
+    if (!IS_IOS) return;
+    const video = videoRef.current;
+    if (!video) return;
+    if (activeExtEntry?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitles[activeExtIdx], activeExtEntry.cues)) {
+      setExtVisible(-1);
+      return;
+    }
+    hideNativeCues(nativeCueTracksRef);
+    const fallback = activeExtIdx >= 0 && activeExtEntry && activeExtEntry.status !== 'loading';
+    setExtVisible(fallback ? activeExtIdx : -1);
+  }, [activeExtIdx, activeExtEntry, extSubtitles, setExtVisible]);
 
   const selectSubtitle = useCallback((optIdx) => {
     if (optIdx === -1) {
@@ -954,7 +1004,7 @@ const initHls = useCallback(() => {
       setShowControls(true);
       scheduleAutoHide();
     }
-  }, [isPlaying, fullscreenActive, scheduleAutoHide]);
+  }, [isPlaying, isFullscreen, scheduleAutoHide]);
 
   useEffect(() => () => {
     if (hideControlsTimer.current) clearTimeout(hideControlsTimer.current);
@@ -1058,7 +1108,7 @@ const initHls = useCallback(() => {
         case '>': case '.': e.preventDefault(); cyclePlaybackRate(); break;
         case 'p': e.preventDefault(); togglePip(); break;
         case 'c': e.preventDefault(); if (subOptions.length) toggleSubtitlesQuick(); break;
-        case 'Escape': setShowSpeedMenu(false); setShowSubtitleMenu(false); setIsPseudoFullscreen(false); break;
+        case 'Escape': setShowSpeedMenu(false); setShowSubtitleMenu(false); break;
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -1113,17 +1163,17 @@ const initHls = useCallback(() => {
   // HLS-manifest tracks keep rendering natively (untouched, per design).
   const activeSubOpt = selectedSubtitle >= 0 ? subOptions[selectedSubtitle] : null;
   const overlayEntry = activeSubOpt?.kind === 'ext' ? parsedTracks[activeSubOpt.index] : null;
-  const showOverlay = !!overlayEntry && overlayEntry.status === 'ready' && overlayEntry.cues.length > 0;
+  const showOverlay = !IS_IOS && !!overlayEntry && overlayEntry.status === 'ready' && overlayEntry.cues.length > 0;
 
   return (
     <div
       ref={containerRef}
       className={`relative bg-black rounded-2xl overflow-hidden group select-none w-full video-player ${
         showControls ? 'vp-controls-visible' : 'vp-controls-hidden'
-      } ${
-        fullscreenActive ? '!rounded-none border-0' : ''
-      } ${isPseudoFullscreen ? 'vp-pseudo-fullscreen' : ''} ${fullscreenActive && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:rounded-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
-      style={{ '--cue-lift': nativePresentation ? '0px' : `${showControls ? -CUE_LIFT_CONTROLS_VISIBLE : -CUE_LIFT_CONTROLS_HIDDEN}px` }}
+      } ${nativePresentation ? 'vp-native' : ''} ${
+        isFullscreen ? '!rounded-none border-0' : ''
+      } ${isFullscreen && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:rounded-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
+      style={{ '--cue-lift': nativePresentation ? '0px' : IS_IOS ? `${showControls ? -CUE_LIFT_IOS_CONTROLS_VISIBLE : 0}px` : `${showControls ? -CUE_LIFT_CONTROLS_VISIBLE : -CUE_LIFT_CONTROLS_HIDDEN}px` }}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => isPlaying && setShowControls(false)}
       onTouchEnd={handleContainerTouchEnd}
@@ -1136,7 +1186,7 @@ const initHls = useCallback(() => {
       <video
         ref={videoRef}
         className={`w-full aspect-video cursor-pointer bg-black object-contain ${
-          isFullscreen ? '!aspect-auto !h-screen !max-h-screen' : isPseudoFullscreen ? '!aspect-auto !h-full' : ''
+          isFullscreen ? '!aspect-auto !h-screen !max-h-screen' : ''
         } fullscreen:w-full fullscreen:h-full fullscreen:max-h-screen fullscreen:aspect-auto fullscreen:object-contain`}
         poster={poster}
         onClick={handleVideoClick}
@@ -1376,7 +1426,7 @@ const initHls = useCallback(() => {
             </button>
 
             <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={toggleFullscreen} title="Fullscreen (F)">
-              {fullscreenActive ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
           </div>
         </div>
