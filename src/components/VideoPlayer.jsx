@@ -27,6 +27,51 @@ function langCodeFor(sub) {
   return 'en';
 }
 
+const escapeCueText = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Parsed cue -> VTTCue payload text (keeps italic/bold/underline).
+function cueToVttText(cue) {
+  return cue.lines
+    .map((segs) => segs.map((g) => {
+      let t = escapeCueText(g.text);
+      if (g.underline) t = `<u>${t}</u>`;
+      if (g.bold) t = `<b>${t}</b>`;
+      if (g.italic) t = `<i>${t}</i>`;
+      return t;
+    }).join(''))
+    .join('\n');
+}
+
+// Show parsed cues through a script-created TextTrack (for the platform
+// player: iOS native fullscreen / picture-in-picture). Returns false when the
+// browser can't build cues, so the caller can fall back to the <track> element.
+function showNativeCues(video, trackRef, cues) {
+  if (typeof VTTCue === 'undefined' || !video.addTextTrack) return false;
+  try {
+    let track = trackRef.current;
+    if (!track) {
+      track = video.addTextTrack('subtitles', 'Subtitles', 'en');
+      trackRef.current = track;
+    }
+    track.mode = 'hidden';
+    if (track.cues) {
+      for (let i = track.cues.length - 1; i >= 0; i--) track.removeCue(track.cues[i]);
+    }
+    for (const c of cues) track.addCue(new VTTCue(c.start, c.end, cueToVttText(c)));
+    track.mode = 'showing';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hideNativeCues(trackRef) {
+  const track = trackRef.current;
+  if (track) {
+    try { track.mode = 'disabled'; } catch { /* ignore */ }
+  }
+}
+
 // Native (<track>) cue lift in px from the bottom of the video.
 // Controls hidden -> bottom-28 (112px); controls visible -> above the control bar.
 const CUE_LIFT_CONTROLS_VISIBLE = 128;
@@ -50,6 +95,12 @@ export default function VideoPlayer({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // iPhone has no element Fullscreen API: its only option is the native
+  // player (webkitEnterFullscreen), which hides our subtitle overlay and has
+  // to render cues itself (unreliable with hls.js/ManagedMediaSource). Fill
+  // the viewport with the player instead so the overlay and controls stay.
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
+  const fullscreenActive = isFullscreen || isPseudoFullscreen;
   const [showControls, setShowControls] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -77,6 +128,13 @@ export default function VideoPlayer({
   const [failedSubs, setFailedSubs] = useState({});
   // ext index -> { status: 'loading' | 'ready' | 'error', cues: [] } for the custom renderer
   const [parsedTracks, setParsedTracks] = useState({});
+  const parsedTracksRef = useRef(parsedTracks);
+  useEffect(() => {
+    parsedTracksRef.current = parsedTracks;
+  }, [parsedTracks]);
+  // Script-created TextTrack fed from our parsed cues, used while the platform
+  // player owns the video. Doesn't depend on the <track> element's own load.
+  const nativeCueTrackRef = useRef(null);
   const lastSubtitleRef = useRef(null);
   const activeExternalSubtitleRef = useRef(-1);
   const nativeFullscreenSubtitleRef = useRef(-1);
@@ -445,6 +503,14 @@ const initHls = useCallback(() => {
           }
         }
       });
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      // No MSE (iOS before 17.1, some in-app browsers): Safari plays HLS itself.
+      video.src = src;
+      const onMeta = () => {
+        setIsLoading(false);
+        video.play().catch(() => {});
+      };
+      video.addEventListener('loadedmetadata', onMeta, { once: true });
     } else {
       setError('Your browser does not support HLS video playback');
       setIsLoading(false);
@@ -544,12 +610,18 @@ const initHls = useCallback(() => {
     if (!video) return;
     const enter = () => {
       const extIdx = activeExternalSubtitleRef.current;
-      setExtVisible(extIdx);
+      const parsed = extIdx >= 0 ? parsedTracksRef.current[extIdx] : null;
+      if (parsed?.status === 'ready' && showNativeCues(video, nativeCueTrackRef, parsed.cues)) {
+        setExtVisible(-1);
+      } else {
+        setExtVisible(extIdx);
+      }
       nativeFullscreenSubtitleRef.current = extIdx;
       setNativePresentation(true);
     };
     const exit = () => {
       setExtVisible(-1);
+      hideNativeCues(nativeCueTrackRef);
       nativeFullscreenSubtitleRef.current = -1;
       setNativePresentation(false);
     };
@@ -569,6 +641,16 @@ const initHls = useCallback(() => {
       video.removeEventListener('webkitpresentationmodechanged', onPresentationMode);
     };
   }, [setExtVisible]);
+
+  // Pseudo-fullscreen: stop the page behind from scrolling.
+  useEffect(() => {
+    if (!isPseudoFullscreen) return;
+    const { overflow } = document.body.style;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = overflow;
+    };
+  }, [isPseudoFullscreen]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -605,6 +687,11 @@ const initHls = useCallback(() => {
     const video = videoRef.current;
     if (!container && !video) return;
 
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false);
+      return;
+    }
+
     const isFs = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
 
     if (isFs) {
@@ -639,26 +726,10 @@ const initHls = useCallback(() => {
       }
     }
 
-    // iOS Safari fallback — no container fullscreen support, use native player
-    // (custom UI and DOM overlays are unavailable in this mode).
-    if (video && video.webkitEnterFullscreen) {
-      const extIdx = activeExternalSubtitleRef.current;
-      if (extIdx >= 0) {
-        // Native fullscreen cannot render the React overlay, so let the
-        // selected external <track> render through the platform player.
-        setExtVisible(extIdx);
-        nativeFullscreenSubtitleRef.current = extIdx;
-      }
-      try {
-        video.webkitEnterFullscreen();
-      } catch {
-        if (extIdx >= 0) {
-          setExtVisible(-1);
-          nativeFullscreenSubtitleRef.current = -1;
-        }
-      }
-    }
-  }, [setExtVisible]);
+    // iPhone: no element fullscreen. Fill the viewport instead of handing the
+    // video to the native player, so our subtitles and controls stay visible.
+    setIsPseudoFullscreen(true);
+  }, [isPseudoFullscreen]);
 
   const changeQuality = useCallback((levelIndex) => {
     if (hlsRef.current) {
@@ -883,7 +954,7 @@ const initHls = useCallback(() => {
       setShowControls(true);
       scheduleAutoHide();
     }
-  }, [isPlaying, isFullscreen, scheduleAutoHide]);
+  }, [isPlaying, fullscreenActive, scheduleAutoHide]);
 
   useEffect(() => () => {
     if (hideControlsTimer.current) clearTimeout(hideControlsTimer.current);
@@ -987,7 +1058,7 @@ const initHls = useCallback(() => {
         case '>': case '.': e.preventDefault(); cyclePlaybackRate(); break;
         case 'p': e.preventDefault(); togglePip(); break;
         case 'c': e.preventDefault(); if (subOptions.length) toggleSubtitlesQuick(); break;
-        case 'Escape': setShowSpeedMenu(false); setShowSubtitleMenu(false); break;
+        case 'Escape': setShowSpeedMenu(false); setShowSubtitleMenu(false); setIsPseudoFullscreen(false); break;
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -1050,8 +1121,8 @@ const initHls = useCallback(() => {
       className={`relative bg-black rounded-2xl overflow-hidden group select-none w-full video-player ${
         showControls ? 'vp-controls-visible' : 'vp-controls-hidden'
       } ${
-        isFullscreen ? '!rounded-none border-0' : ''
-      } ${isFullscreen && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:rounded-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
+        fullscreenActive ? '!rounded-none border-0' : ''
+      } ${isPseudoFullscreen ? 'vp-pseudo-fullscreen' : ''} ${fullscreenActive && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:rounded-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
       style={{ '--cue-lift': nativePresentation ? '0px' : `${showControls ? -CUE_LIFT_CONTROLS_VISIBLE : -CUE_LIFT_CONTROLS_HIDDEN}px` }}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => isPlaying && setShowControls(false)}
@@ -1065,7 +1136,7 @@ const initHls = useCallback(() => {
       <video
         ref={videoRef}
         className={`w-full aspect-video cursor-pointer bg-black object-contain ${
-          isFullscreen ? '!aspect-auto !h-screen !max-h-screen' : ''
+          isFullscreen ? '!aspect-auto !h-screen !max-h-screen' : isPseudoFullscreen ? '!aspect-auto !h-full' : ''
         } fullscreen:w-full fullscreen:h-full fullscreen:max-h-screen fullscreen:aspect-auto fullscreen:object-contain`}
         poster={poster}
         onClick={handleVideoClick}
@@ -1305,7 +1376,7 @@ const initHls = useCallback(() => {
             </button>
 
             <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={toggleFullscreen} title="Fullscreen (F)">
-              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              {fullscreenActive ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
           </div>
         </div>

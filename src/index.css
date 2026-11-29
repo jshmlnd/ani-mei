@@ -360,3 +360,19 @@ h1, h2, h3, h4, h5, h6 {
 .video-player video::-webkit-media-text-track-display {
   transform: translateY(var(--cue-lift, -112px)) !important;
 }
+
+/* iPhone "fullscreen": the player fills the viewport (no element Fullscreen
+   API there, and the native player would hide our subtitle overlay). */
+.video-player.vp-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
