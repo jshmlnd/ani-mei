@@ -1175,22 +1175,24 @@ const initHls = useCallback(() => {
             <div className="absolute w-3 h-3 bg-[var(--accent)] rounded-full top-1/2 -translate-y-1/2 opacity-0 group-hover/progress:opacity-100 transition-opacity" style={{ left: `calc(${progressPercent}% - 6px)` }} />
           </div>
 
-          <div className="flex items-center gap-3">
+          {/* Phones: skip buttons (double-tap skips instead), the volume
+              slider (hardware keys) and PiP are hidden so fullscreen fits. */}
+          <div className="flex items-center gap-1 sm:gap-3 [&>*]:shrink-0">
             <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={togglePlay}>
               {isPlaying ? <Pause className="w-5 h-5" fill="currentColor" /> : <Play className="w-5 h-5" fill="currentColor" />}
             </button>
 
-            <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={() => skip(-10)}>
+            <button className="hidden sm:flex items-center p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={() => skip(-10)}>
               <span className="text-xs ml-0.5">10</span>
               <SkipBack className="w-4 h-4" />
             </button>
 
-            <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={() => skip(10)}>
+            <button className="hidden sm:flex items-center p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={() => skip(10)}>
               <span className="text-xs mr-0.5">10</span>
               <SkipForward className="w-4 h-4" />
             </button>
 
-            <span className="text-white text-xs font-mono">
+            <span className="text-white text-[11px] sm:text-xs font-mono whitespace-nowrap">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
 
@@ -1207,7 +1209,7 @@ const initHls = useCallback(() => {
                 step="0.05"
                 value={isMuted ? 0 : volume}
                 onChange={handleVolumeChange}
-                className="w-16 h-1 accent-[var(--accent)] cursor-pointer"
+                className="hidden sm:block w-16 h-1 accent-[var(--accent)] cursor-pointer"
               />
             </div>
 
@@ -1295,14 +1297,14 @@ const initHls = useCallback(() => {
 
             {/* PiP toggle */}
             <button
-              className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full"
+              className="hidden sm:block p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full"
               onClick={togglePip}
               title="Picture in Picture (P)"
             >
               {isPip ? <PictureInPicture2 className="w-4 h-4" /> : <PictureInPicture className="w-4 h-4" />}
             </button>
 
-            <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={toggleFullscreen}>
+            <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={toggleFullscreen} title="Fullscreen (F)">
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
           </div>
