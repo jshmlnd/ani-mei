@@ -1,6 +1,11 @@
 @import "tailwindcss";
 @plugin "daisyui";
 
+/* Tailwind's font-sans utility + preflight default -> Inter */
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
 :root {
   --bg-deep: #0d0812;
   --bg-base: #120b18;
@@ -18,8 +23,8 @@
   --accent-soft: rgba(var(--accent-rgb), 0.12);
   --accent-glow: rgba(var(--accent-rgb), 0.2);
 
-  --sans: "Quicksand", "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --heading: "Quicksand", "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --heading: var(--sans);
 
   font: 16px/150% var(--sans);
   color-scheme: dark;
@@ -68,6 +73,12 @@
 body {
   margin: 0;
   background: var(--bg-deep);
+  font-family: var(--sans);
+}
+
+/* Form controls don't inherit the page font by default */
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 #root {
