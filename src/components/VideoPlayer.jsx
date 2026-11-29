@@ -53,6 +53,11 @@ const IS_IOS = typeof navigator !== 'undefined' && (
 // draws them (iOS inline + native fullscreen, picture-in-picture). One track
 // per subtitle file, reused; every other one is disabled. Returns false when
 // the browser can't build cues, so the caller can fall back to the <track>.
+// Set once Safari's own HLS player fails to load a stream here, so later
+// episodes go straight to hls.js instead of waiting on another failure.
+let nativeHlsBroken = false;
+const NATIVE_HLS_TIMEOUT_MS = 12000;
+
 function showNativeCues(video, tracksRef, sub, cues) {
   if (typeof VTTCue === 'undefined' || !video.addTextTrack) return false;
   try {
@@ -67,7 +72,9 @@ function showNativeCues(video, tracksRef, sub, cues) {
       if (e !== entry && e.track.mode !== 'disabled') e.track.mode = 'disabled';
     });
     const { track } = entry;
-    if (entry.cues !== cues) {
+    // hls.js clears the cues of every text track on the element when it
+    // attaches/loads, so refill whenever the track no longer holds them all.
+    if (entry.cues !== cues || !track.cues || track.cues.length !== cues.length) {
       track.mode = 'hidden';
       if (track.cues) {
         for (let i = track.cues.length - 1; i >= 0; i--) track.removeCue(track.cues[i]);
@@ -150,6 +157,9 @@ export default function VideoPlayer({
   // Script-created TextTracks fed from our parsed cues (subtitle url -> entry),
   // drawn by the browser itself. Don't depend on the <track> element's load.
   const nativeCueTracksRef = useRef(new Map());
+  // Native HLS failed on this device: use hls.js (remembered for the session)
+  const [nativeFailed, setNativeFailed] = useState(nativeHlsBroken);
+  const nativeCleanupRef = useRef(null);
   const lastSubtitleRef = useRef(null);
   const activeExternalSubtitleRef = useRef(-1);
   const nativeFullscreenSubtitleRef = useRef(-1);
@@ -327,22 +337,40 @@ export default function VideoPlayer({
 const initHls = useCallback(() => {
     const video = videoRef.current;
 
-    const playNatively = (v) => {
-      v.src = src;
-      v.addEventListener('loadedmetadata', () => {
+    // Safari's own HLS player. `onFail` (if given) takes over when it can't
+    // load the stream — e.g. the backend refusing Safari's media client — so
+    // a failure falls back to hls.js in place instead of refetching the
+    // stream (which would remount the player and fail again, forever).
+    const playNatively = (v, onFail) => {
+      let settled = false;
+      const cleanup = () => {
+        settled = true;
+        clearTimeout(timer);
+        v.removeEventListener('loadedmetadata', onMeta);
+        v.removeEventListener('error', onErr);
+      };
+      const onMeta = () => {
+        if (settled) return;
+        cleanup();
         hlsStartedRef.current = true;
         setIsLoading(false);
         v.play().catch(() => {});
-      }, { once: true });
-      // Expired upstream URL: ask for a fresh stream once, like the hls.js path
-      v.addEventListener('error', () => {
-        if (onStreamRefresh && !streamRefreshRef.current && !hlsStartedRef.current) {
-          streamRefreshRef.current = true;
-          setError('Refreshing stream source...');
-          setIsLoading(true);
-          onStreamRefresh();
-        }
-      }, { once: true });
+      };
+      const fail = () => {
+        if (settled) return;
+        cleanup();
+        if (!onFail) return; // no fallback: the generic error handler reports it
+        console.warn('[VideoPlayer] native HLS failed — falling back to hls.js');
+        v.removeAttribute('src');
+        v.load();
+        onFail();
+      };
+      const onErr = () => fail();
+      const timer = setTimeout(fail, NATIVE_HLS_TIMEOUT_MS);
+      v.addEventListener('loadedmetadata', onMeta);
+      v.addEventListener('error', onErr);
+      nativeCleanupRef.current = cleanup;
+      v.src = src;
     };
 
     if (!video) return;
@@ -369,8 +397,13 @@ const initHls = useCallback(() => {
     // iOS: let Safari play HLS itself. Its native fullscreen player (the only
     // real fullscreen on iPhone) reliably draws subtitle tracks for native
     // playback, unlike hls.js on ManagedMediaSource.
-    if (IS_IOS && video.canPlayType('application/vnd.apple.mpegurl')) {
-      playNatively(video);
+    if (IS_IOS && !nativeFailed && video.canPlayType('application/vnd.apple.mpegurl')) {
+      playNatively(video, Hls.isSupported() ? () => {
+        nativeHlsBroken = true;
+        setError(null);
+        setIsLoading(true);
+        setNativeFailed(true); // re-runs initHls on the hls.js path
+      } : null);
       return;
     }
 
@@ -550,17 +583,21 @@ const initHls = useCallback(() => {
       });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       // No MSE (older Safari, some in-app browsers): Safari plays HLS itself.
-      playNatively(video);
+      playNatively(video, null);
     } else {
       setError('Your browser does not support HLS video playback');
       setIsLoading(false);
     }
-  }, [onStreamRefresh, src]);
+  }, [onStreamRefresh, src, nativeFailed]);
 
   useEffect(() => {
     const t = setTimeout(initHls, 0);
     return () => {
       clearTimeout(t);
+      if (nativeCleanupRef.current) {
+        nativeCleanupRef.current();
+        nativeCleanupRef.current = null;
+      }
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -813,13 +850,19 @@ const initHls = useCallback(() => {
     if (!IS_IOS) return;
     const video = videoRef.current;
     if (!video) return;
-    if (activeExtEntry?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitles[activeExtIdx], activeExtEntry.cues)) {
-      setExtVisible(-1);
-      return;
-    }
-    hideNativeCues(nativeCueTracksRef);
-    const fallback = activeExtIdx >= 0 && activeExtEntry && activeExtEntry.status !== 'loading';
-    setExtVisible(fallback ? activeExtIdx : -1);
+    const sync = () => {
+      if (activeExtEntry?.status === 'ready' && showNativeCues(video, nativeCueTracksRef, extSubtitles[activeExtIdx], activeExtEntry.cues)) {
+        setExtVisible(-1);
+        return;
+      }
+      hideNativeCues(nativeCueTracksRef);
+      const fallback = activeExtIdx >= 0 && activeExtEntry && activeExtEntry.status !== 'loading';
+      setExtVisible(fallback ? activeExtIdx : -1);
+    };
+    sync();
+    // hls.js wipes cues while (re)attaching — refill once the new load is in
+    video.addEventListener('loadedmetadata', sync);
+    return () => video.removeEventListener('loadedmetadata', sync);
   }, [activeExtIdx, activeExtEntry, extSubtitles, setExtVisible]);
 
   const selectSubtitle = useCallback((optIdx) => {
