@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
-import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from 'lucide-react';
+import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from '@/components/icons';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
 import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex } from '../utils/videoTracks';
@@ -176,6 +176,7 @@ export default function VideoPlayer({
   // selected external <track> is rendered natively instead.
   const [nativePresentation, setNativePresentation] = useState(false);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [showQualityMenu, setShowQualityMenu] = useState(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
   // ext index -> true when both proxied + raw URLs failed to load
   const [failedSubs, setFailedSubs] = useState({});
@@ -928,6 +929,7 @@ const initHls = useCallback(() => {
       hlsRef.current.currentLevel = levelIndex;
       setQuality(levelIndex);
     }
+    setShowQualityMenu(false);
   }, []);
 
   const skip = useCallback((seconds) => {
@@ -972,14 +974,19 @@ const initHls = useCallback(() => {
   // Our <track> element is preferred once loaded; until then (or if it
   // fails) a script track built from our parsed cues.
   const activeExtEntry = activeExtIdx >= 0 ? parsedTracks[activeExtIdx] : null;
+  // Inline on iOS our DOM overlay paints the cues (Safari's native track
+  // rendering proved unreliable), so native captions stay off until Safari's
+  // own fullscreen / picture-in-picture takes the video, where only they can show.
+  const overlayInline = !nativePresentation && activeExtEntry?.status === 'ready' && activeExtEntry.cues.length > 0;
   useEffect(() => {
     if (!IS_IOS) return;
     const video = videoRef.current;
     if (!video) return;
     const els = () => [...video.querySelectorAll('track')];
     let budget = 60; // stop fighting the platform if it insists
+    let alive = true; // delayed re-checks from a superseded run must not act
     const pickTrack = () => {
-      if (activeExtIdx < 0) return null;
+      if (activeExtIdx < 0 || overlayInline) return null;
       const el = els()[activeExtIdx];
       if (el?.track && el.readyState === 2 && el.track.cues?.length) return el.track;
       if (activeExtEntry?.status === 'ready') {
@@ -989,7 +996,7 @@ const initHls = useCallback(() => {
       return el?.track || null;
     };
     const enforce = (why) => {
-      if (budget <= 0) return;
+      if (!alive || budget <= 0) return;
       const ours = new Set(els().map((el) => el.track).filter(Boolean));
       const scripted = new Set([...nativeCueTracksRef.current.values()].map((e) => e.track));
       const want = pickTrack();
@@ -1002,7 +1009,7 @@ const initHls = useCallback(() => {
           if (t.mode !== 'hidden') { t.mode = 'hidden'; changes.push(`${t.label || '?'}:hidden`); }
         } else if (scripted.has(t)) {
           if (t.mode !== 'disabled') { t.mode = 'disabled'; changes.push(`script/${t.label || '?'}:off`); }
-        } else if (t.mode === 'showing' && t.kind !== 'metadata' && want) {
+        } else if (t.mode === 'showing' && t.kind !== 'metadata' && (want || overlayInline)) {
           t.mode = 'disabled';
           changes.push(`${t.kind}/${t.label || '?'}:off`);
         }
@@ -1030,6 +1037,7 @@ const initHls = useCallback(() => {
     const trackEls = els();
     trackEls.forEach((el) => el.addEventListener('load', onTrackLoad));
     return () => {
+      alive = false;
       video.textTracks.removeEventListener('change', onChange);
       video.textTracks.removeEventListener('addtrack', onAdd);
       video.removeEventListener('loadedmetadata', onMeta);
@@ -1037,7 +1045,7 @@ const initHls = useCallback(() => {
       video.removeEventListener('webkitpresentationmodechanged', onFs);
       trackEls.forEach((el) => el.removeEventListener('load', onTrackLoad));
     };
-  }, [activeExtIdx, activeExtEntry, extSubtitles, dbg]);
+  }, [activeExtIdx, activeExtEntry, overlayInline, extSubtitles, dbg]);
 
   const selectSubtitle = useCallback((optIdx) => {
     if (optIdx === -1) {
@@ -1340,6 +1348,13 @@ const initHls = useCallback(() => {
     return () => document.removeEventListener('click', close);
   }, [showSpeedMenu]);
 
+  useEffect(() => {
+    if (!showQualityMenu) return;
+    const close = () => setShowQualityMenu(false);
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, [showQualityMenu]);
+
   // Close subtitle menu on outside click
   useEffect(() => {
     if (!showSubtitleMenu) return;
@@ -1380,16 +1395,18 @@ const initHls = useCallback(() => {
   // HLS-manifest tracks keep rendering natively (untouched, per design).
   const activeSubOpt = selectedSubtitle >= 0 ? subOptions[selectedSubtitle] : null;
   const overlayEntry = activeSubOpt?.kind === 'ext' ? parsedTracks[activeSubOpt.index] : null;
-  const showOverlay = !IS_IOS && !!overlayEntry && overlayEntry.status === 'ready' && overlayEntry.cues.length > 0;
+  // Hidden only while the platform player owns the video (iOS native
+  // fullscreen, picture-in-picture); native cues take over there.
+  const showOverlay = !nativePresentation && !!overlayEntry && overlayEntry.status === 'ready' && overlayEntry.cues.length > 0;
 
   return (
     <div
       ref={containerRef}
-      className={`relative bg-black rounded-2xl overflow-hidden group select-none w-full video-player ${
+      className={`relative bg-black  overflow-hidden group select-none w-full video-player ${
         showControls ? 'vp-controls-visible' : 'vp-controls-hidden'
       } ${nativePresentation ? 'vp-native' : ''} ${
         isFullscreen ? '!rounded-none border-0' : ''
-      } ${isFullscreen && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:rounded-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
+      } ${isFullscreen && !showControls ? 'cursor-none' : ''} fullscreen:w-screen fullscreen:h-screen fullscreen:max-w-none fullscreen:border-0 fullscreen:flex fullscreen:items-center fullscreen:justify-center fullscreen:bg-black`}
       style={{ '--cue-lift': nativePresentation ? '0px' : IS_IOS ? `${showControls ? -CUE_LIFT_IOS_CONTROLS_VISIBLE : 0}px` : `${showControls ? -CUE_LIFT_CONTROLS_VISIBLE : -CUE_LIFT_CONTROLS_HIDDEN}px` }}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => isPlaying && setShowControls(false)}
@@ -1433,7 +1450,7 @@ const initHls = useCallback(() => {
       )}
 
       {SUB_DEBUG && (
-        <pre className="pointer-events-none absolute left-1 top-1 z-30 max-h-[85%] max-w-[95%] overflow-hidden whitespace-pre-wrap break-all rounded bg-black/80 p-1.5 font-mono text-[9px] leading-tight text-lime-300">
+        <pre className="pointer-events-none absolute left-1 top-1 z-30 max-h-[85%] max-w-[95%] overflow-hidden whitespace-pre-wrap break-all bg-[var(--r0)]/85 p-1.5 font-mono text-[9px] leading-tight text-lime-300">
           {dbgSnap.join('\n')}
         </pre>
       )}
@@ -1441,7 +1458,7 @@ const initHls = useCallback(() => {
       {/* Skip intro / outro */}
       {intro && currentTime >= intro.start && currentTime < intro.end && (
         <button
-          className="absolute bottom-28 right-4 z-20 cursor-pointer px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-deep)] rounded-full shadow-lg shadow-[var(--accent)]/30 transition-all duration-200 hover:scale-105"
+          className="absolute bottom-28 right-4 z-20 cursor-pointer px-4 py-2 text-xs text-[var(--r0)] bg-[var(--accent)] hover:bg-[var(--accent-deep)] transition-all duration-200"
           onClick={() => { const v = videoRef.current; if (v) v.currentTime = intro.end; }}
         >
           Skip Intro
@@ -1449,7 +1466,7 @@ const initHls = useCallback(() => {
       )}
       {outro && currentTime >= outro.start && currentTime < outro.end && (
         <button
-          className="absolute bottom-28 right-4 z-20 cursor-pointer px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-deep)] rounded-full shadow-lg shadow-[var(--accent)]/30 transition-all duration-200 hover:scale-105"
+          className="absolute bottom-28 right-4 z-20 cursor-pointer px-4 py-2 text-xs text-[var(--r0)] bg-[var(--accent)] hover:bg-[var(--accent-deep)] transition-all duration-200"
           onClick={() => { const v = videoRef.current; if (v) v.currentTime = outro.end; }}
         >
           Skip Outro
@@ -1457,23 +1474,23 @@ const initHls = useCallback(() => {
       )}
 
       {isLoading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-          <div className="w-10 h-10 rounded-full border-2 border-[var(--accent)]/20 border-t-[var(--accent)] animate-spin" />
+        <div className="absolute inset-0 flex items-center justify-center bg-[var(--r0)]">
+          <div className="flex items-end gap-1.5 h-5" aria-hidden="true">{[0, 1, 2, 3].map((i) => <span key={i} className="bead bead-drop" style={{ animationDelay: `${i * 0.16}s` }} />)}</div>
         </div>
       )}
 
       {error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+        <div className="absolute inset-0 flex items-center justify-center bg-[var(--r0)]">
           <div className="text-center max-w-md px-4">
-            <AlertTriangle className="w-16 h-16 mx-auto text-red-400/60 mb-4" />
-            <p className="text-white text-lg font-semibold mb-2">Video Unavailable</p>
+            <AlertTriangle className="w-16 h-16 mx-auto text-[var(--error)] mb-4" />
+            <p className="text-[var(--r7)] text-lg mb-2">Video Unavailable</p>
             <p className="text-gray-400 text-sm mb-4">{error}</p>
             <div className="flex flex-col gap-2 items-center">
               <div className="flex gap-2 justify-center">
-                <button className="px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent-deep)] text-white text-sm font-bold rounded-full transition-all" onClick={() => { setError(null); setIsLoading(true); initHls(); }}>
+                <button className="px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent-deep)] text-[var(--r0)] text-sm transition-all" onClick={() => { setError(null); setIsLoading(true); initHls(); }}>
                   Try Again
                 </button>
-                <button className="px-4 py-2 text-gray-400 hover:text-white text-sm font-medium rounded-full border border-white/[0.1] hover:border-white/[0.2] transition-all" onClick={() => window.location.reload()}>
+                <button className="px-4 py-2 text-gray-400 hover:text-[var(--r7)] text-sm border border-[var(--r4)] hover:border-[var(--r4)] transition-all" onClick={() => window.location.reload()}>
                   Reload Page
                 </button>
               </div>
@@ -1487,23 +1504,23 @@ const initHls = useCallback(() => {
 
       {!isPlaying && !isLoading && !error && (
         <button className="absolute inset-0 flex items-center justify-center" onClick={togglePlay}>
-          <div className="w-20 h-20 bg-[var(--accent)]/80 cursor-pointer rounded-full flex items-center justify-center hover:bg-[var(--accent)] transition-all duration-300 hover:scale-110 shadow-lg shadow-[var(--accent)]/25">
-            <Play className="w-10 h-10 text-white ml-1" fill="currentColor" />
+          <div className="w-20 h-20 bg-[var(--accent)] border-2 border-[var(--r0)] shadow-[inset_0_-6px_0_var(--accent-deep)] cursor-pointer flex items-center justify-center hover:bg-[var(--accent-deep)] transition-colors duration-100">
+            <Play className="w-10 h-10 text-[var(--r0)]" />
           </div>
         </button>
       )}
 
       {doubleTapSide && (
         <div className={`absolute inset-y-0 ${doubleTapSide === 'left' ? 'left-0 right-auto' : 'right-0 left-auto'} flex items-center justify-center pointer-events-none`}>
-          <div className="bg-black/60 rounded-full px-4 py-2 flex items-center gap-2 animate-pulse">
-            {doubleTapSide === 'left' ? <SkipBack className="w-5 h-5 text-white" /> : <SkipForward className="w-5 h-5 text-white" />}
-            <span className="text-white text-sm font-bold">10s</span>
+          <div className="bg-[var(--r0)] px-4 py-2 flex items-center gap-2 animate-pulse">
+            {doubleTapSide === 'left' ? <SkipBack className="w-5 h-5 text-[var(--r7)]" /> : <SkipForward className="w-5 h-5 text-[var(--r7)]" />}
+            <span className="text-[var(--r7)] text-sm">10s</span>
           </div>
         </div>
       )}
 
       <div
-        className={`absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity duration-300 ${
+        className={`absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[var(--r0)] via-transparent to-transparent transition-opacity duration-300 ${
           showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
         onTouchStart={pokeControls}
@@ -1513,37 +1530,38 @@ const initHls = useCallback(() => {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 pb-3">
-          <div className="relative h-1.5 bg-white/20 rounded-full cursor-pointer mb-3 group/progress hover:h-2.5 transition-all" onClick={seek}>
-            <div className="absolute h-full bg-white/30 rounded-full" style={{ width: `${bufferedPercent}%` }} />
-            <div className="absolute h-full bg-[var(--accent)] rounded-full" style={{ width: `${progressPercent}%` }} />
-            <div className="absolute w-3 h-3 bg-[var(--accent)] rounded-full top-1/2 -translate-y-1/2 opacity-0 group-hover/progress:opacity-100 transition-opacity" style={{ left: `calc(${progressPercent}% - 6px)` }} />
+          <div className="relative h-1.5 bg-[var(--r4)] cursor-pointer mb-3 group/progress hover:h-2.5 transition-all" onClick={seek}>
+            <div className="absolute h-full bg-[var(--r4)]" style={{ width: `${bufferedPercent}%` }} />
+            <div className="absolute h-full bg-[var(--accent)]" style={{ width: `${progressPercent}%` }} />
+            <div className="absolute w-3 h-3 bg-[var(--accent)] top-1/2 -translate-y-1/2 opacity-0 group-hover/progress:opacity-100 transition-opacity" style={{ left: `calc(${progressPercent}% - 6px)` }} />
           </div>
 
           {/* Phones: skip buttons (double-tap skips instead), the volume
               slider (hardware keys) and PiP are hidden so fullscreen fits. */}
           <div className="flex items-center gap-1 sm:gap-3 [&>*]:shrink-0">
-            <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={togglePlay}>
+            <button className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" onClick={togglePlay}>
               {isPlaying ? <Pause className="w-5 h-5" fill="currentColor" /> : <Play className="w-5 h-5" fill="currentColor" />}
             </button>
 
-            <button className="hidden sm:flex items-center p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={() => skip(-10)}>
+            <button className="hidden sm:inline-flex items-center gap-0.5 p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" aria-label="Back 10 seconds" onClick={() => skip(-10)}>
               <span className="text-xs ml-0.5">10</span>
               <SkipBack className="w-4 h-4" />
             </button>
 
-            <button className="hidden sm:flex items-center p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={() => skip(10)}>
+            <button className="hidden sm:inline-flex items-center gap-0.5 p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" aria-label="Forward 10 seconds" onClick={() => skip(10)}>
               <span className="text-xs mr-0.5">10</span>
               <SkipForward className="w-4 h-4" />
             </button>
 
-            <span className="text-white text-[11px] sm:text-xs font-mono whitespace-nowrap">
+            <span className="text-[var(--r7)] text-xs sm:text-xs tabular whitespace-nowrap">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
 
             <div className="flex-1" />
 
-            <div className="flex items-center gap-1">
-              <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={toggleMute}>
+            {/* Phones use the hardware volume keys; the bar keeps its room for 44px controls. */}
+            <div className="hidden sm:flex items-center gap-1">
+              <button className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" aria-label="Mute" onClick={toggleMute}>
                 {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : volume < 0.5 ? <Volume1 className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
               <input
@@ -1561,17 +1579,17 @@ const initHls = useCallback(() => {
             {subOptions.length > 0 && (
               <div className="relative">
                 <button
-                  className={`p-1.5 rounded-full cursor-pointer transition-colors ${selectedSubtitle >= 0 ? 'text-[var(--accent)]' : 'text-white hover:text-[var(--accent)]'}`}
+                  className={`p-1.5  cursor-pointer transition-colors ${selectedSubtitle >= 0 ? 'text-[var(--accent)]' : 'text-[var(--r7)] hover:text-[var(--accent)]'}`}
                   onClick={(e) => { e.stopPropagation(); setShowSubtitleMenu(v => !v); }}
                   title="Subtitles (C)"
                 >
                   <Subtitles className="w-4 h-4" />
                 </button>
                 {showSubtitleMenu && (
-                  <div className="absolute bottom-full right-0 mb-2 glass-panel cursor-pointer rounded-2xl z-50 p-2 shadow-lg min-w-[140px] max-w-[220px]" onClick={(e) => e.stopPropagation()}>
-                    <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Subtitles</div>
+                  <div className="absolute bottom-full right-0 mb-2 glass-panel cursor-pointer z-50 p-2 min-w-[140px] max-w-[220px]" onClick={(e) => e.stopPropagation()}>
+                    <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Subtitles</div>
                     <button
-                      className={`block w-full text-left px-3 py-1.5 text-sm rounded-full transition-colors ${selectedSubtitle === -1 ? 'bg-[var(--accent)] text-white font-bold' : 'text-[var(--text-secondary)] hover:bg-white/[0.06]'}`}
+                      className={`block w-full text-left px-3 py-1.5 text-sm  transition-colors ${selectedSubtitle === -1 ? 'bg-[var(--accent)] text-[var(--r0)] ' : 'text-[var(--text-secondary)] hover:bg-[var(--r3)]'}`}
                       onClick={() => selectSubtitle(-1)}
                     >
                       Off
@@ -1581,7 +1599,7 @@ const initHls = useCallback(() => {
                       return (
                         <button
                           key={opt.key}
-                          className={`block w-full text-left px-3 py-1.5 text-sm rounded-full transition-colors truncate ${selectedSubtitle === i ? 'bg-[var(--accent)] text-white font-bold' : 'text-[var(--text-secondary)] hover:bg-white/[0.06]'}`}
+                          className={`block w-full text-left px-3 py-1.5 text-sm  transition-colors truncate ${selectedSubtitle === i ? 'bg-[var(--accent)] text-[var(--r0)] ' : 'text-[var(--text-secondary)] hover:bg-[var(--r3)]'}`}
                           onClick={() => selectSubtitle(i)}
                           title={failed ? `${opt.label} (failed to load)` : opt.label}
                         >
@@ -1598,20 +1616,20 @@ const initHls = useCallback(() => {
             {/* Speed control */}
             <div className="relative">
               <button
-                className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full gap-0.5"
+                className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors gap-0.5"
                 onClick={(e) => { e.stopPropagation(); setShowSpeedMenu(v => !v); }}
                 title="Playback speed (< >)"
               >
                 <Gauge className="w-4 h-4" />
-                {playbackRate !== 1 && <span className="text-[10px] font-bold ml-0.5">{playbackRate}x</span>}
+                {playbackRate !== 1 && <span className="text-xs ml-0.5">{playbackRate}x</span>}
               </button>
               {showSpeedMenu && (
-                <div className="absolute bottom-full right-0 mb-2 glass-panel rounded-2xl z-50 p-2 shadow-lg min-w-[80px]" onClick={(e) => e.stopPropagation()}>
-                  <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Speed</div>
+                <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 min-w-[80px]" onClick={(e) => e.stopPropagation()}>
+                  <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Speed</div>
                   {speeds.map(s => (
                     <button
                       key={s}
-                      className={`block w-full text-left px-3 py-1.5 text-sm rounded-full transition-colors ${playbackRate === s ? 'bg-[var(--accent)] text-white font-bold' : 'text-[var(--text-secondary)] hover:bg-white/[0.06]'}`}
+                      className={`block w-full text-left px-3 py-1.5 text-sm  transition-colors ${playbackRate === s ? 'bg-[var(--accent)] text-[var(--r0)] ' : 'text-[var(--text-secondary)] hover:bg-[var(--r3)]'}`}
                       onClick={() => changePlaybackRate(s)}
                     >
                       {s === 1 ? 'Normal' : `${s}x`}
@@ -1622,33 +1640,41 @@ const initHls = useCallback(() => {
             </div>
 
             {availableLevels.length > 1 && (
-              <div className="dropdown dropdown-top">
-                <button tabIndex={0} className="p-1.5 text-white hover:text-[var(--accent)] transition-colors rounded-full text-xs font-semibold">
+              <div className="relative">
+                <button
+                  className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors text-xs"
+                  onClick={(e) => { e.stopPropagation(); setShowQualityMenu(v => !v); }}
+                  title="Quality"
+                >
                   {quality === -1 ? 'Auto' : `${availableLevels[quality]?.height || '?'}p`}
                 </button>
-                <ul tabIndex={0} className="dropdown-content menu glass-panel rounded-2xl z-50 w-32 p-2 shadow-lg">
-                  <li><a onClick={() => changeQuality(-1)} className={quality === -1 ? 'text-[var(--accent)] font-bold' : ''}>Auto</a></li>
-                  {availableLevels.map((level) => (
-                    <li key={level.index}>
-                      <a onClick={() => changeQuality(level.index)} className={quality === level.index ? 'text-[var(--accent)] font-bold' : ''}>
-                        {level.height}p
-                      </a>
-                    </li>
-                  ))}
-                </ul>
+                {showQualityMenu && (
+                  <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 w-32" onClick={(e) => e.stopPropagation()}>
+                    <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Quality</div>
+                    {[{ index: -1, label: 'Auto' }, ...availableLevels.map((l) => ({ index: l.index, label: `${l.height}p` }))].map((opt) => (
+                      <button
+                        key={opt.index}
+                        className={`block w-full text-left px-3 py-1.5 text-sm  transition-colors ${quality === opt.index ? 'bg-[var(--accent)] text-[var(--r0)] ' : 'text-[var(--text-secondary)] hover:bg-[var(--r3)]'}`}
+                        onClick={() => changeQuality(opt.index)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
             {/* PiP toggle */}
             <button
-              className="hidden sm:block p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full"
+              className="hidden sm:block p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors"
               onClick={togglePip}
               title="Picture in Picture (P)"
             >
               {isPip ? <PictureInPicture2 className="w-4 h-4" /> : <PictureInPicture className="w-4 h-4" />}
             </button>
 
-            <button className="p-1.5 text-white hover:text-[var(--accent)] cursor-pointer transition-colors rounded-full" onClick={toggleFullscreen} title="Fullscreen (F)">
+            <button className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" onClick={toggleFullscreen} title="Fullscreen (F)">
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
           </div>
@@ -1656,10 +1682,10 @@ const initHls = useCallback(() => {
       </div>
 
       {title && (
-        <div className={`absolute top-0 left-0 right-0 p-4 bg-gradient-to-b from-black/80 to-transparent transition-opacity duration-300 ${
+        <div className={`hidden sm:block absolute top-0 left-0 right-0 p-4 bg-gradient-to-b from-[var(--r0)] to-transparent transition-opacity duration-300 ${
           showControls ? 'opacity-100' : 'opacity-0'
         }`}>
-          <h2 className="text-white text-lg font-semibold">{title}</h2>
+          <h2 className="text-[var(--r7)] text-lg line-clamp-1">{title}</h2>
         </div>
       )}
     </div>

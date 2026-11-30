@@ -1,82 +1,98 @@
-import { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight } from '@/components/icons';
+import { TextureCard } from '@/components/ui/texture-card';
 
-export default function Carousel({ items, interval = 7000, imageFor, renderContent, className = '' }) {
+// Spotlight: a boxed panel, the poster pinned in a dotted bead frame at left,
+// details at right, and a bead row as the pager directly under the panel.
+// Touch screens can also swipe the panel to change slides.
+export default function Carousel({ items, interval = 7000, imageFor, renderContent, aside, className = '' }) {
   const [index, setIndex] = useState(0);
+  const touchStart = useRef(null);
   const count = items.length;
 
+  // Restart the timer on every slide change so a swipe or tap is not
+  // immediately overridden by the auto-advance.
   useEffect(() => {
     if (count <= 1) return;
     const t = setInterval(() => setIndex((i) => (i + 1) % count), interval);
     return () => clearInterval(t);
-  }, [count, interval]);
+  }, [count, interval, index]);
 
   if (!count) return null;
   const current = items[index];
+  const key = current.id ?? current.slug ?? index;
+  const poster = imageFor
+    ? imageFor(current, index)
+    : current.coverImage?.extraLarge || current.coverImage?.large || current.poster || current.image || current.bannerImage;
 
-  const backdrop = (item, i) =>
-    imageFor ? imageFor(item, i) : item.bannerImage || item.coverImage?.large || item.poster || item.image;
+  const go = (step) => setIndex((i) => (i + step + count) % count);
+  const onTouchStart = (e) => {
+    const t = e.touches[0];
+    touchStart.current = { x: t.clientX, y: t.clientY };
+  };
+  const onTouchEnd = (e) => {
+    const s = touchStart.current;
+    touchStart.current = null;
+    if (!s || count <= 1) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - s.x;
+    // A clear horizontal swipe only; vertical drags keep scrolling the page.
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(t.clientY - s.y) * 1.5) go(dx < 0 ? 1 : -1);
+  };
+
+  const pagerButton = 'w-11 h-11 hidden sm:flex items-center justify-center bg-[var(--r2)] border-2 border-[var(--r0)] text-[var(--r6)] hover:text-[var(--r0)] hover:bg-[var(--accent)] transition-colors duration-100';
 
   return (
-    <div className={`relative w-full h-[62vh] min-h-[440px] max-h-[640px] overflow-hidden ${className}`}>
-      {items.map((item, i) => (
-        <div
-          key={item.id ?? item.slug ?? i}
-          className={`absolute inset-0 transition-opacity duration-1000 ${
-            i === index ? 'opacity-100 z-10' : 'opacity-0 z-0'
-          }`}
-        >
-          <img
-            src={backdrop(item, i)}
-            alt=""
-            referrerPolicy="no-referrer"
-            className={`w-full h-full object-cover ${i === index ? 'animate-ken-burns' : ''}`}
-            loading={i === 0 ? 'eager' : 'lazy'}
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-deep)] via-[var(--bg-deep)]/70 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-deep)] via-transparent to-[var(--bg-deep)]/50" />
-          <div className="absolute inset-0 bg-[var(--accent)]/[0.03]" />
-        </div>
-      ))}
+    <section className={`max-w-7xl mx-auto px-4 sm:px-6 pt-4 ${className}`} aria-roledescription="carousel">
+      <div className={aside ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start' : ''}>
+        <div className="min-w-0">
+          {/* pan-y: horizontal drags belong to the carousel, not browser back/forward. */}
+          <TextureCard className="touch-pan-y" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+            {/* Phones stack the poster above the text so the copy gets the full width. */}
+            <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] md:grid-cols-[220px_minmax(0,1fr)] gap-4 sm:gap-8 p-4 sm:p-6 md:p-8">
+              <div className="w-32 sm:w-auto self-start aspect-[3/4] border-4 border-dotted border-[var(--accent)] bg-[var(--r1)] overflow-hidden">
+                {poster && (
+                  <img
+                    key={key}
+                    src={poster}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover animate-fade-in"
+                  />
+                )}
+              </div>
+              <div className="min-w-0 flex flex-col justify-center" key={key}>
+                {renderContent(current)}
+              </div>
+            </div>
+          </TextureCard>
 
-      <div className="absolute inset-0 z-20 flex items-center">
-        <div className="max-w-7xl mx-auto px-6 w-full">
-          <div className="max-w-xl" key={current.id ?? current.slug ?? index}>
-            {renderContent(current)}
-          </div>
+          {count > 1 && (
+            <div className="mt-3 flex items-center justify-center sm:justify-between gap-3">
+              <button onClick={() => go(-1)} aria-label="Previous slide" className={pagerButton}>
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <div className="flex flex-wrap items-center justify-center">
+                {items.map((_, i) => (
+                  <button
+                    key={i}
+                    onClick={() => setIndex(i)}
+                    aria-label={`Go to slide ${i + 1}`}
+                    aria-current={i === index ? 'true' : undefined}
+                    className="bead-peg tap-compact px-1.5 py-1.5"
+                  >
+                    <span className={`bead ${i === index ? 'bead-lit' : 'bead-hollow'}`} />
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => go(1)} aria-label="Next slide" className={pagerButton}>
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
+          )}
         </div>
+        {aside}
       </div>
-
-      {count > 1 && (
-        <>
-          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2">
-            {items.map((_, i) => (
-              <button
-                key={i}
-                onClick={() => setIndex(i)}
-                aria-label={`Go to slide ${i + 1}`}
-                className={`transition-all duration-500 rounded-full ${
-                  i === index ? 'w-8 h-2.5 bg-[var(--accent)]' : 'w-2.5 h-2.5 bg-white/20 hover:bg-[var(--accent)]/40'
-                }`}
-              />
-            ))}
-          </div>
-          <button
-            onClick={() => setIndex((index - 1 + count) % count)}
-            aria-label="Previous slide"
-            className="absolute left-5 top-1/2 -translate-y-1/2 z-30 w-11 h-11 flex items-center justify-center rounded-full glass-panel-light hover:bg-[var(--accent)]/[0.1] text-white/50 hover:text-[var(--accent)] transition-all duration-300 hover:scale-110"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <button
-            onClick={() => setIndex((index + 1) % count)}
-            aria-label="Next slide"
-            className="absolute right-5 top-1/2 -translate-y-1/2 z-30 w-11 h-11 flex items-center justify-center rounded-full glass-panel-light hover:bg-[var(--accent)]/[0.1] text-white/50 hover:text-[var(--accent)] transition-all duration-300 hover:scale-110"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </>
-      )}
-    </div>
+    </section>
   );
 }
