@@ -178,6 +178,13 @@ export default function VideoPlayer({
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showQualityMenu, setShowQualityMenu] = useState(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
+  // Popup menus open upward inside the player, which clips overflow: cap them
+  // at the room above the clicked button and let them scroll.
+  const [menuMaxH, setMenuMaxH] = useState(undefined);
+  const fitMenu = (e) => {
+    const box = containerRef.current?.getBoundingClientRect();
+    if (box) setMenuMaxH(Math.max(120, e.currentTarget.getBoundingClientRect().top - box.top - 16));
+  };
   // ext index -> true when both proxied + raw URLs failed to load
   const [failedSubs, setFailedSubs] = useState({});
   // ext index -> { status: 'loading' | 'ready' | 'error', cues: [] } for the custom renderer
@@ -1580,13 +1587,13 @@ const initHls = useCallback(() => {
               <div className="relative">
                 <button
                   className={`p-1.5  cursor-pointer transition-colors ${selectedSubtitle >= 0 ? 'text-[var(--accent)]' : 'text-[var(--r7)] hover:text-[var(--accent)]'}`}
-                  onClick={(e) => { e.stopPropagation(); setShowSubtitleMenu(v => !v); }}
+                  onClick={(e) => { e.stopPropagation(); fitMenu(e); setShowSubtitleMenu(v => !v); }}
                   title="Subtitles (C)"
                 >
                   <Subtitles className="w-4 h-4" />
                 </button>
                 {showSubtitleMenu && (
-                  <div className="absolute bottom-full right-0 mb-2 glass-panel cursor-pointer z-50 p-2 min-w-[140px] max-w-[220px]" onClick={(e) => e.stopPropagation()}>
+                  <div className="absolute bottom-full right-0 mb-2 glass-panel cursor-pointer z-50 p-2 min-w-[140px] max-w-[220px] overflow-y-auto overscroll-contain" style={{ maxHeight: menuMaxH }} onClick={(e) => e.stopPropagation()}>
                     <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Subtitles</div>
                     <button
                       className={`block w-full text-left px-3 py-1.5 text-sm  transition-colors ${selectedSubtitle === -1 ? 'bg-[var(--accent)] text-[var(--r0)] ' : 'text-[var(--text-secondary)] hover:bg-[var(--r3)]'}`}
@@ -1617,14 +1624,14 @@ const initHls = useCallback(() => {
             <div className="relative">
               <button
                 className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors gap-0.5"
-                onClick={(e) => { e.stopPropagation(); setShowSpeedMenu(v => !v); }}
+                onClick={(e) => { e.stopPropagation(); fitMenu(e); setShowSpeedMenu(v => !v); }}
                 title="Playback speed (< >)"
               >
                 <Gauge className="w-4 h-4" />
                 {playbackRate !== 1 && <span className="text-xs ml-0.5">{playbackRate}x</span>}
               </button>
               {showSpeedMenu && (
-                <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 min-w-[80px]" onClick={(e) => e.stopPropagation()}>
+                <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 min-w-[80px] overflow-y-auto overscroll-contain" style={{ maxHeight: menuMaxH }} onClick={(e) => e.stopPropagation()}>
                   <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Speed</div>
                   {speeds.map(s => (
                     <button
@@ -1643,13 +1650,13 @@ const initHls = useCallback(() => {
               <div className="relative">
                 <button
                   className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors text-xs"
-                  onClick={(e) => { e.stopPropagation(); setShowQualityMenu(v => !v); }}
+                  onClick={(e) => { e.stopPropagation(); fitMenu(e); setShowQualityMenu(v => !v); }}
                   title="Quality"
                 >
                   {quality === -1 ? 'Auto' : `${availableLevels[quality]?.height || '?'}p`}
                 </button>
                 {showQualityMenu && (
-                  <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 w-32" onClick={(e) => e.stopPropagation()}>
+                  <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 w-32 overflow-y-auto overscroll-contain" style={{ maxHeight: menuMaxH }} onClick={(e) => e.stopPropagation()}>
                     <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Quality</div>
                     {[{ index: -1, label: 'Auto' }, ...availableLevels.map((l) => ({ index: l.index, label: `${l.height}p` }))].map((opt) => (
                       <button

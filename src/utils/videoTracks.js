@@ -15,13 +15,22 @@ export function findSubtitleOption(selection, subOptions) {
 const isEnglish = (s) =>
   /^en(-|$)/i.test(String(s?.lang || '')) || /^english\b/i.test(String(s?.label || '').trim());
 
-// Initial external track: the API's `default` flag, else English, else the first.
+// Signs & Songs / forced tracks only cover on-screen text and lyrics, yet
+// providers often flag them `default` — picking one shows no dialogue at all.
+const isSignsOnly = (s) => /signs?\s*(&|and)?\s*songs?|\bforced\b/i.test(`${s?.label || ''} ${s?.url || ''}`.replace(/_+/g, ' '));
+
+// Initial external track: the API's `default` flag, else English, else the
+// first — among full dialogue tracks first, signs-only ones as a last resort.
 export function pickInitialSubtitle(extSubtitles) {
   if (!extSubtitles?.length) return -1;
-  const d = extSubtitles.findIndex((s) => s.isDefault);
-  if (d >= 0) return d;
-  const en = extSubtitles.findIndex(isEnglish);
-  return en >= 0 ? en : 0;
+  const pick = (ok) => {
+    const d = extSubtitles.findIndex((s) => ok(s) && s.isDefault);
+    if (d >= 0) return d;
+    const en = extSubtitles.findIndex((s) => ok(s) && isEnglish(s));
+    return en >= 0 ? en : extSubtitles.findIndex(ok);
+  };
+  const full = pick((s) => !isSignsOnly(s));
+  return full >= 0 ? full : pick(() => true);
 }
 
 // A SUB stream can carry both the Japanese and the English (dub) audio.

@@ -3,7 +3,7 @@ import ScoreBead from '../components/ScoreBead';
 import { GradientHeading } from '@/components/ui/gradient-heading';
 import { TextureButton } from '@/components/ui/texture-button';
 import { TextureCard } from '@/components/ui/texture-card';
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   getAnimeById,
@@ -99,7 +99,11 @@ export default function Watch() {
   const selectedServer = servers[effectiveTrack]?.[0] || null;
 
   // ---- Stream ----
+  // Only the latest request may land: switching 8 -> 2 while 8 is still
+  // loading must not let 8's slower response overwrite episode 2.
+  const streamReqRef = useRef(0);
   const fetchStream = useCallback(async () => {
+    const req = ++streamReqRef.current;
     setStreamLoading(true);
     setStreamError(null);
     setStream(null);
@@ -111,11 +115,11 @@ export default function Watch() {
         episode,
         track: effectiveTrack,
       });
-      setStream(data);
+      if (req === streamReqRef.current) setStream(data);
     } catch (e) {
-      setStreamError(e?.message || 'Failed to load stream — try another server or episode');
+      if (req === streamReqRef.current) setStreamError(e?.message || 'Failed to load stream — try another server or episode');
     } finally {
-      setStreamLoading(false);
+      if (req === streamReqRef.current) setStreamLoading(false);
     }
   }, [anime, currentEpEntry, episode, effectiveTrack]);
 

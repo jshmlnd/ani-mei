@@ -30,6 +30,18 @@ test('initial subtitle prefers default, then English, then first', () => {
   assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { label: 'Spanish' }]), 0);
 });
 
+test('initial subtitle skips a default Signs & Songs track for real dialogue', () => {
+  const tracks = [
+    { label: 'Japanese (Dialogue (SDH))' },
+    { label: 'English (Signs & Songs)', isDefault: true },
+    { label: 'English (Dialogue)' },
+  ];
+  assert.equal(pickInitialSubtitle(tracks), 2);
+  assert.equal(pickInitialSubtitle([{ label: 'X', url: '/track_3_Signs___Songs_eng.vtt', isDefault: true }, { label: 'English' }]), 1);
+  // only signs-only tracks: still pick one rather than none
+  assert.equal(pickInitialSubtitle([{ label: 'English (Signs & Songs)', isDefault: true }]), 0);
+});
+
 test('preferredAudioIndex picks Japanese for sub and English for dub', () => {
   const tracks = [{ lang: 'en', name: 'English' }, { lang: 'ja', name: 'Japanese' }];
   assert.equal(preferredAudioIndex(tracks, 'sub'), 1);
