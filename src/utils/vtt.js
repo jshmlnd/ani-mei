@@ -7,12 +7,12 @@
 
 export function parseTimestamp(raw) {
   if (typeof raw !== 'string') return null;
-  const m = raw.trim().replace(',', '.').match(/^(?:(\d+):)?([0-5]?\d):([0-5]?\d)\.(\d{1,3})$/);
+  const m = raw.trim().replace(',', '.').match(/^(?:(\d+):)?([0-5]?\d):([0-5]?\d)(?:\.(\d{1,3}))?$/);
   if (!m) return null;
   const hours = m[1] ? parseInt(m[1], 10) : 0;
   const mins = parseInt(m[2], 10);
   const secs = parseInt(m[3], 10);
-  const ms = parseInt((m[4] + '000').slice(0, 3), 10);
+  const ms = parseInt(((m[4] || '') + '000').slice(0, 3), 10);
   if (Number.isNaN(hours) || Number.isNaN(mins) || Number.isNaN(secs) || Number.isNaN(ms)) return null;
   return hours * 3600 + mins * 60 + secs + ms / 1000;
 }
@@ -37,7 +37,9 @@ function parseInline(text) {
     bold: stack.includes('b'),
     underline: stack.includes('u'),
   });
-  const tagRe = /<\/?([ibu]|c|v)(?:\s[^<>]*)?>/gi;
+  // Also strips VTT class/voice/lang/ruby spans (<c.yellow>, <v Name>) and
+  // SRT-style <font ...> tags so markup never leaks into the dialogue.
+  const tagRe = /<\/?(i|b|u|c|v|lang|ruby|rt|font|span)(?:[.\s][^<>]*)?>/gi;
   let last = 0;
   let m;
   while ((m = tagRe.exec(text)) !== null) {
@@ -77,7 +79,10 @@ export function parseVtt(input) {
   if (typeof input !== 'string') return [];
   const src = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = src.split('\n');
-  if (!lines[0] || !lines[0].trim().startsWith('WEBVTT')) return [];
+  // Tolerate header-less files (SRT, or VTT missing its WEBVTT line) as long
+  // as they contain cue timings — some providers mislabel SRT as VTT.
+  const hasHeader = !!lines[0] && lines[0].trim().startsWith('WEBVTT');
+  if (!hasHeader && !src.includes('-->')) return [];
 
   const cues = [];
   let block = [];
@@ -90,9 +95,12 @@ export function parseVtt(input) {
   };
 
   // Start after the header line; header metadata runs until the first blank line
-  let i = 1;
-  while (i < lines.length && lines[i].trim() !== '') i++;
-  i++;
+  let i = 0;
+  if (hasHeader) {
+    i = 1;
+    while (i < lines.length && lines[i].trim() !== '') i++;
+    i++;
+  }
   for (; i < lines.length; i++) {
     if (lines[i].trim() === '') {
       flush();
@@ -118,7 +126,7 @@ function parseCueBlock(block) {
     timingLine = block[1].trim();
     block = block.slice(1);
   }
-  const tm = timingLine.match(/^(.+?)\s+-->\s+(.+?)(?:\s+(.*))?$/);
+  const tm = timingLine.match(/^(\S+)\s*-->\s*(\S+)(?:\s+(.*))?$/);
   if (!tm) return null;
   const start = parseTimestamp(tm[1]);
   const end = parseTimestamp(tm[2]);
@@ -130,7 +138,9 @@ function parseCueBlock(block) {
   if (!payload.length) return null;
 
   const align = parseCueSettings(tm[3] || '');
-  const lines = payload.map((line) => parseInline(line)).filter((segs) => segs.length > 0);
+  const lines = payload
+    .map((line) => parseInline(line.replace(/\{\\[^}]*\}/g, ''))) // drop ASS override tags like {\an8}
+    .filter((segs) => segs.length > 0);
   if (!lines.length) return null;
   return { start, end, align, lines };
 }

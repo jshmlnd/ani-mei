@@ -164,7 +164,7 @@ function TrendingHero({ items, onOpen }) {
           <div className="flex items-center gap-3 animate-fade-in-up" style={{ animationDelay: '0.4s' }}>
             <button
               onClick={() => onOpen(item.hid || item.slug || item.id)}
-              className="inline-flex items-center gap-2.5 px-7 py-3 bg-[var(--accent)] hover:bg-[var(--accent-deep)] text-[var(--r0)] text-base border-2 border-[var(--r0)] shadow-[inset_0_-4px_0_var(--accent-deep)] transition-colors duration-100"
+              className="font-pixel inline-flex items-center gap-2.5 px-7 py-3 bg-[var(--accent)] hover:bg-[var(--accent-deep)] text-[var(--r0)] text-base border-2 border-[var(--r0)] shadow-[inset_0_-4px_0_var(--accent-deep)] transition-colors duration-100"
             >
               <BookOpen size="14" />
               Read Now

@@ -38,6 +38,11 @@
   --color-accent: var(--accent);
 }
 
+/* Tailwind's font-sans utility + preflight default -> Inter */
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
 :root {
   /* plum bead ramp */
   --r0: #0e0814;
@@ -69,8 +74,9 @@
   --accent-deep-rgb: 247, 143, 184;
   --radius: 0px;
 
-  --sans: "Pixelify Sans", ui-monospace, monospace;
-  --heading: var(--sans);
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Pixel face for headings, the wordmark and buttons; Inter carries reading text. */
+  --heading: "Pixelify Sans", ui-monospace, monospace;
 
   font: 16px/160% var(--sans);
   color-scheme: dark;
@@ -127,6 +133,12 @@ input::placeholder, textarea::placeholder {
 body {
   margin: 0;
   background: var(--r1);
+  font-family: var(--sans);
+}
+
+/* Form controls don't inherit the page font by default */
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 #root {
@@ -135,7 +147,7 @@ body {
   min-height: 100vh;
 }
 
-h1, h2, h3, h4, h5, h6 {
+h1, h2, h3, h4, h5, h6, .font-pixel {
   font-family: var(--heading);
   font-weight: 600;
   color: var(--text-primary);
@@ -240,4 +252,18 @@ h1, h2, h3, h4, h5, h6 {
 
 .video-player video::-webkit-media-text-track-display {
   transform: translateY(var(--cue-lift, -112px)) !important;
+}
+
+/* Natively drawn cues (iOS) in the site's subtitle style. */
+.video-player video::cue {
+  color: #ffb6d5;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+/* Inline the default cue size (5% of video height) is unreadable on a phone;
+   in native fullscreen / PiP the platform's own sizing is fine. */
+.video-player:not(.vp-native) video::cue {
+  font-size: 15px;
 }

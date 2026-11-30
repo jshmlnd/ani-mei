@@ -32,12 +32,12 @@ typography:
     fontWeight: 600
     lineHeight: 1.25
   body:
-    fontFamily: "Pixelify Sans, ui-monospace, monospace"
+    fontFamily: "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
     fontSize: "1rem"
     fontWeight: 400
     lineHeight: 1.6
   label:
-    fontFamily: "Pixelify Sans, ui-monospace, monospace"
+    fontFamily: "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 400
     lineHeight: 1.4
@@ -115,7 +115,7 @@ The signature is the bead strip: episodes and chapters as beads on a peg row. It
 **Key Characteristics:**
 - One plum ramp (r0 to r7) for every neutral; no free opacities.
 - Pink bead as the only accent; deep pink for hover and pressed.
-- Pixelify Sans for all text: 600 for headings, 400 for everything else, smoothing off.
+- Pixelify Sans 600 for headings, the wordmark and buttons; Inter 400 for body text, labels and subtitles.
 - Zero radius everywhere except beads.
 - States read without colour: hollow, filled, lit ring, struck through.
 - Stepped motion (`steps()` timing) for every keyframe.
@@ -152,9 +152,9 @@ A dark, low-chroma plum ramp with one warm pink bead and a few narrowly scoped s
 ## Typography
 
 **Display Font:** Pixelify Sans 600 (with ui-monospace, monospace)
-**Body Font:** Pixelify Sans 400, same stack
+**Body Font:** Inter 400 (with -apple-system, Segoe UI, Roboto, sans-serif)
 
-**Character:** a single soft-cornered pixel face. Headings take its 600 weight; everything else stays at 400. Hierarchy otherwise comes from size and ramp colour, never gradient or italics. Font smoothing is off so the dots stay crisp; the font loads with `display=block` to avoid a fallback flash.
+**Character:** two faces with one job each. Pixelify Sans, a soft-cornered pixel face at 600, carries the identity: headings, the wordmark and buttons (the `.font-pixel` class). Inter at 400 carries everything people read at length: body copy, labels, metadata and subtitles. Hierarchy otherwise comes from size and ramp colour, never gradient or italics. Font smoothing is off so the dots stay crisp; the font loads with `display=block` to avoid a fallback flash.
 
 ### Hierarchy
 - **Display** (400, 1.5rem to 2.75rem responsive, 1.15): spotlight show title.
@@ -164,7 +164,7 @@ A dark, low-chroma plum ramp with one warm pink bead and a few narrowly scoped s
 - **Label** (400, 0.75rem, tabular numerals): episode numbers, meta, counts, scores.
 
 ### Named Rules
-**The Two Weight Rule.** Headings are 600, everything else is 400; nothing else uses bold. Emphasis inside text is size or colour (paper, or pink for a single accent line such as the romaji title).
+**The Two Face Rule.** Pixel type (Pixelify Sans 600) is for headings, the wordmark and buttons only; all reading text is Inter 400. Nothing else uses bold. Emphasis inside text is size or colour (paper, or pink for a single accent line such as the romaji title).
 
 **The Tabular Count Rule.** Episode numbers, scores, times and counts use tabular numerals so bead rows and meta lines do not jitter.
 
@@ -244,7 +244,7 @@ Pixel icons (pixelarticons) only, at 16 to 20px, matching the dot type.
 
 ### Don't:
 - **Don't** use drop shadows, blur, glass or glow; depth is tone plus ink borders.
-- **Don't** set type in any face but Pixelify Sans, or bold anything that is not a heading.
+- **Don't** set reading text in the pixel face, set headings or buttons in Inter, or bold anything that is not a heading or button.
 - **Don't** use smooth decorative gradients; the only gradients are the ink scrim under text on artwork, the bead's own radial fill, and the hard two-tone loading stripe.
 - **Don't** round a corner on anything that is not a bead.
 - **Don't** show a disabled control only by dimming it.

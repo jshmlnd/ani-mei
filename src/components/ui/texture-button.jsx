@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 // cult-ui TextureButton, re-cut for the Bead Board world: a flat square block
 // with a 4px bead edge along the bottom that sinks when pressed.
 const buttonVariantsOuter = cva(
-  "group/texture-button inline-flex w-full select-none border-2 border-[var(--r0)] transition-transform duration-100 active:translate-y-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:pointer-events-none disabled:bg-[var(--r1)] disabled:border-[var(--r4)]",
+  "font-pixel group/texture-button inline-flex w-full select-none border-2 border-[var(--r0)] transition-transform duration-100 active:translate-y-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:pointer-events-none disabled:bg-[var(--r1)] disabled:border-[var(--r4)]",
   {
     variants: {
       variant: {
