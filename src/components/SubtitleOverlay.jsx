@@ -5,7 +5,7 @@ function renderSegments(segments) {
   return segments.map((s, i) => {
     const className = [
       s.italic ? 'italic text-[var(--accent)]' : '',
-      s.bold ? '' : '',
+      s.bold ? 'font-bold' : '',
       s.underline ? 'underline' : '',
     ]
       .filter(Boolean)

@@ -974,14 +974,19 @@ const initHls = useCallback(() => {
   // Our <track> element is preferred once loaded; until then (or if it
   // fails) a script track built from our parsed cues.
   const activeExtEntry = activeExtIdx >= 0 ? parsedTracks[activeExtIdx] : null;
+  // Inline on iOS our DOM overlay paints the cues (Safari's native track
+  // rendering proved unreliable), so native captions stay off until Safari's
+  // own fullscreen / picture-in-picture takes the video, where only they can show.
+  const overlayInline = !nativePresentation && activeExtEntry?.status === 'ready' && activeExtEntry.cues.length > 0;
   useEffect(() => {
     if (!IS_IOS) return;
     const video = videoRef.current;
     if (!video) return;
     const els = () => [...video.querySelectorAll('track')];
     let budget = 60; // stop fighting the platform if it insists
+    let alive = true; // delayed re-checks from a superseded run must not act
     const pickTrack = () => {
-      if (activeExtIdx < 0) return null;
+      if (activeExtIdx < 0 || overlayInline) return null;
       const el = els()[activeExtIdx];
       if (el?.track && el.readyState === 2 && el.track.cues?.length) return el.track;
       if (activeExtEntry?.status === 'ready') {
@@ -991,7 +996,7 @@ const initHls = useCallback(() => {
       return el?.track || null;
     };
     const enforce = (why) => {
-      if (budget <= 0) return;
+      if (!alive || budget <= 0) return;
       const ours = new Set(els().map((el) => el.track).filter(Boolean));
       const scripted = new Set([...nativeCueTracksRef.current.values()].map((e) => e.track));
       const want = pickTrack();
@@ -1004,7 +1009,7 @@ const initHls = useCallback(() => {
           if (t.mode !== 'hidden') { t.mode = 'hidden'; changes.push(`${t.label || '?'}:hidden`); }
         } else if (scripted.has(t)) {
           if (t.mode !== 'disabled') { t.mode = 'disabled'; changes.push(`script/${t.label || '?'}:off`); }
-        } else if (t.mode === 'showing' && t.kind !== 'metadata' && want) {
+        } else if (t.mode === 'showing' && t.kind !== 'metadata' && (want || overlayInline)) {
           t.mode = 'disabled';
           changes.push(`${t.kind}/${t.label || '?'}:off`);
         }
@@ -1032,6 +1037,7 @@ const initHls = useCallback(() => {
     const trackEls = els();
     trackEls.forEach((el) => el.addEventListener('load', onTrackLoad));
     return () => {
+      alive = false;
       video.textTracks.removeEventListener('change', onChange);
       video.textTracks.removeEventListener('addtrack', onAdd);
       video.removeEventListener('loadedmetadata', onMeta);
@@ -1039,7 +1045,7 @@ const initHls = useCallback(() => {
       video.removeEventListener('webkitpresentationmodechanged', onFs);
       trackEls.forEach((el) => el.removeEventListener('load', onTrackLoad));
     };
-  }, [activeExtIdx, activeExtEntry, extSubtitles, dbg]);
+  }, [activeExtIdx, activeExtEntry, overlayInline, extSubtitles, dbg]);
 
   const selectSubtitle = useCallback((optIdx) => {
     if (optIdx === -1) {
@@ -1389,7 +1395,9 @@ const initHls = useCallback(() => {
   // HLS-manifest tracks keep rendering natively (untouched, per design).
   const activeSubOpt = selectedSubtitle >= 0 ? subOptions[selectedSubtitle] : null;
   const overlayEntry = activeSubOpt?.kind === 'ext' ? parsedTracks[activeSubOpt.index] : null;
-  const showOverlay = !IS_IOS && !!overlayEntry && overlayEntry.status === 'ready' && overlayEntry.cues.length > 0;
+  // Hidden only while the platform player owns the video (iOS native
+  // fullscreen, picture-in-picture); native cues take over there.
+  const showOverlay = !nativePresentation && !!overlayEntry && overlayEntry.status === 'ready' && overlayEntry.cues.length > 0;
 
   return (
     <div
