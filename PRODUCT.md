@@ -22,7 +22,7 @@ It is made for one person. The dedication to Jimei is the reason the site exists
 
 ## Capabilities and Constraints
 - React 19 + Vite + Tailwind v4. UI primitives come from the cult-ui shadcn registry in `src/components/ui/`.
-- Deployed via Vercel, Heroku (`server.js`) or Cloudflare Pages.
+- Deployed via Heroku (`server.js`) or Cloudflare Pages.
 - The 18+ section is behind an age gate and kept apart from the main browse flow.
 
 ## Brand Commitments
