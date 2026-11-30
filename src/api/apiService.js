@@ -1,6 +1,7 @@
 import { fetchJSON } from './http';
 import { repairProxiedUrl, probeHlsStream, swapHost } from './streamRepair';
 import { collectSubtitleEntries } from '../utils/subtitleSources';
+import { englishOnly } from '../utils/videoTracks';
 
 // Aniko Backend v2.0 — https://aniko-backend.rk18109ry.workers.dev
 //   Catalog : /api/catalog/recent?page=&per_page=  /api/catalog/series/:id
@@ -851,7 +852,10 @@ export async function getEpisodeStream({ catalogEpId = null, aniId = null, malId
     m3u8,
     url: data.stream_url || m3u8,
     // Shape-agnostic: providers vary (url/file/src + label/name/lang)
-    subtitles: await Promise.all(collectSubtitleEntries(data, src).map(async (s) => {
+    subtitles: await Promise.all(englishOnly(
+      collectSubtitleEntries(data, src),
+      (s) => ({ lang: s.lang || s.language, label: s.label || s.name || s.language }),
+    ).map(async (s) => {
       const rawUrl = s.url || s.file || s.src || s.uri || '';
       const kind = VALID_KINDS.includes(s.kind) ? s.kind : 'subtitles';
       let proxiedUrl = s.proxy_url || s.proxyUrl || vttProxy(rawUrl);

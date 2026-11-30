@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex } from './videoTracks.js';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from './videoTracks.js';
 
 test('identifies the selected external subtitle for native fullscreen', () => {
   const options = [
@@ -28,6 +28,26 @@ test('initial subtitle prefers default, then English, then first', () => {
   assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { lang: 'en' }]), 1);
   assert.equal(pickInitialSubtitle([{ label: 'English' }, { label: 'Spanish', isDefault: true }]), 1);
   assert.equal(pickInitialSubtitle([{ label: 'Arabic' }, { label: 'Spanish' }]), 0);
+});
+
+test('englishOnly keeps English tracks, or everything when none is English', () => {
+  const tracks = [{ label: 'Arabic (Dialogue)' }, { label: 'English (Signs & Songs)' }, { label: 'English (Dialogue)' }, { lang: 'eng', label: 'x' }];
+  assert.deepEqual(englishOnly(tracks).map((t) => t.label), ['English (Signs & Songs)', 'English (Dialogue)', 'x']);
+  assert.deepEqual(englishOnly([{ label: 'Subtitles' }]), [{ label: 'Subtitles' }]);
+  assert.deepEqual(englishOnly([{ name: 'English' }, { name: 'French' }], (s) => ({ label: s.name })), [{ name: 'English' }]);
+  assert.deepEqual(englishOnly(undefined), []);
+});
+
+test('initial subtitle skips a default Signs & Songs track for real dialogue', () => {
+  const tracks = [
+    { label: 'Japanese (Dialogue (SDH))' },
+    { label: 'English (Signs & Songs)', isDefault: true },
+    { label: 'English (Dialogue)' },
+  ];
+  assert.equal(pickInitialSubtitle(tracks), 2);
+  assert.equal(pickInitialSubtitle([{ label: 'X', url: '/track_3_Signs___Songs_eng.vtt', isDefault: true }, { label: 'English' }]), 1);
+  // only signs-only tracks: still pick one rather than none
+  assert.equal(pickInitialSubtitle([{ label: 'English (Signs & Songs)', isDefault: true }]), 0);
 });
 
 test('preferredAudioIndex picks Japanese for sub and English for dub', () => {
