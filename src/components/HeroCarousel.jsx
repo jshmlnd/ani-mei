@@ -51,14 +51,14 @@ export default function HeroCarousel({ animeList, aside }) {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3">
-              <TextureButton asChild variant="accent" size="lg" className="w-auto">
+            <div className="flex items-center gap-3">
+              <TextureButton asChild variant="accent" className="flex-1 sm:flex-none sm:w-auto">
                 <Link to={`/anime/${a.id}${progress ? `?ep=${resumeEp}` : ''}`}>
                   <Play className="w-5 h-5" />
                   {progress ? `Continue EP ${resumeEp}` : 'Watch now'}
                 </Link>
               </TextureButton>
-              <TextureButton asChild variant="secondary" size="lg" className="w-auto">
+              <TextureButton asChild variant="secondary" className="w-auto shrink-0">
                 <Link to={`/anime/${a.id}`}><Info className="w-5 h-5" />Details</Link>
               </TextureButton>
             </div>

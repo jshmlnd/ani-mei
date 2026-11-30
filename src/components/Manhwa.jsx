@@ -81,14 +81,14 @@ export function ManhwaCard({ item, onOpen }) {
         )}
         {item.type && (
           <div className="absolute top-2.5 left-2.5 z-10">
-            <span className="px-2.5 py-1 text-[10px] uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
+            <span className="px-2.5 py-1 text-xs uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
               {item.type}
             </span>
           </div>
         )}
         {item.latestChapter && (
           <div className="absolute bottom-2.5 left-2.5 z-10">
-            <span className="px-2.5 py-1 text-[10px] bg-[var(--r0)] text-[var(--r6)] border border-[var(--r4)]">
+            <span className="px-2.5 py-1 text-xs bg-[var(--r0)] text-[var(--r6)] border border-[var(--r4)]">
               {item.latestChapter}
             </span>
           </div>
@@ -280,12 +280,12 @@ export function ManhwaDetail({ id, onBack, onOpen, onReadChapter }) {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 {detail.type && (
-                  <span className="px-3 py-1 text-[11px] uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
+                  <span className="px-3 py-1 text-xs uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
                     {detail.type}
                   </span>
                 )}
                 {detail.status && (
-                  <span className="px-3 py-1 text-[11px] bg-[var(--r3)] text-[var(--r5)] border border-[var(--r4)]">
+                  <span className="px-3 py-1 text-xs bg-[var(--r3)] text-[var(--r5)] border border-[var(--r4)]">
                     {detail.status}
                   </span>
                 )}
@@ -372,13 +372,13 @@ export function ManhwaDetail({ id, onBack, onOpen, onReadChapter }) {
                         title="Opens the official source in a new tab — no readable pages here"
                         className="flex items-center gap-3 px-3.5 py-2.5 border border-[var(--border-subtle)] hover:border-[var(--accent)] transition-all group"
                       >
-                        <span className="px-2.5 py-1 text-[11px] text-[var(--text-secondary)] border border-[var(--r4)] shrink-0">
+                        <span className="px-2.5 py-1 text-xs text-[var(--text-secondary)] border border-[var(--r4)] shrink-0">
                           {label}
                         </span>
                         <span className="flex-1 min-w-0 text-xs text-[var(--text-secondary)] truncate">
                           {sub || 'External source'}
                         </span>
-                        <span className="px-2 py-0.5 text-[10px] uppercase tracking-wide bg-[var(--r3)] text-[var(--warn)] border border-[var(--warn)] shrink-0">
+                        <span className="px-2 py-0.5 text-xs uppercase tracking-wide bg-[var(--r3)] text-[var(--warn)] border border-[var(--warn)] shrink-0">
                           External
                         </span>
                         <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent)] shrink-0 transition-colors" />
@@ -391,7 +391,7 @@ export function ManhwaDetail({ id, onBack, onOpen, onReadChapter }) {
                       onClick={() => onReadChapter?.(ch.id)}
                       className="flex items-center gap-3 px-3.5 py-2.5 border border-[var(--border-subtle)] hover:border-[var(--accent)] transition-all text-left group"
                     >
-                      <span className="px-2.5 py-1 text-[11px] bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)] shrink-0">
+                      <span className="px-2.5 py-1 text-xs bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)] shrink-0">
                         {label}
                       </span>
                       <span className="flex-1 min-w-0 text-xs text-[var(--text-secondary)] group-hover:text-[var(--r7)] truncate transition-colors">

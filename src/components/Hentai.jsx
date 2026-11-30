@@ -105,14 +105,14 @@ function MediaCard({ item, onOpen }) {
         <div className="absolute inset-0 bg-gradient-to-t from-[var(--r0)] via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
         {item.type && (
           <div className="absolute top-2.5 left-2.5 z-10">
-            <span className="px-2.5 py-1 text-[10px] uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
+            <span className="px-2.5 py-1 text-xs uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
               {item.type}
             </span>
           </div>
         )}
         {item.episodes && (
           <div className="absolute bottom-2.5 left-2.5 z-10">
-            <span className="px-2.5 py-1 text-[10px] bg-[var(--r0)] text-[var(--r6)] border border-[var(--r4)]">
+            <span className="px-2.5 py-1 text-xs bg-[var(--r0)] text-[var(--r6)] border border-[var(--r4)]">
               {item.episodes}
             </span>
           </div>
@@ -136,9 +136,9 @@ function MediaCard({ item, onOpen }) {
           {item.title}
         </h3>
         {item.titleJapanese ? (
-          <p className="mt-1 text-[11px] leading-[1.4] text-[var(--text-muted)] truncate">{item.titleJapanese}</p>
+          <p className="mt-1 text-xs leading-[1.4] text-[var(--text-muted)] truncate">{item.titleJapanese}</p>
         ) : (
-          <p aria-hidden="true" className="mt-1 text-[11px] leading-[1.4] truncate invisible select-none">-</p>
+          <p aria-hidden="true" className="mt-1 text-xs leading-[1.4] truncate invisible select-none">-</p>
         )}
       </div>
     </MinimalCard>
@@ -347,7 +347,7 @@ function HentaiDetail({ slug, onBack, onSelectGenre }) {
                       </div>
                     )}
                   </div>
-                  <p className="p-2 text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-snug">
+                  <p className="p-2 text-xs text-[var(--text-secondary)] line-clamp-2 leading-snug">
                     {e.title}
                   </p>
                 </button>
@@ -358,7 +358,7 @@ function HentaiDetail({ slug, onBack, onSelectGenre }) {
                 {ep.servers.map((s, i) => (
                   <span
                     key={i}
-                    className="px-2.5 py-1 text-[10px] uppercase tracking-wide border border-[var(--border-subtle)] text-[var(--text-muted)]"
+                    className="px-2.5 py-1 text-xs uppercase tracking-wide border border-[var(--border-subtle)] text-[var(--text-muted)]"
                   >
                     {s.label || s.type}
                   </span>
@@ -398,12 +398,12 @@ function HentaiDetail({ slug, onBack, onSelectGenre }) {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 {detail.category && (
-                  <span className="px-3 py-1 text-[11px] uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
+                  <span className="px-3 py-1 text-xs uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
                     {detail.category}
                   </span>
                 )}
                 {detail.status && (
-                  <span className="px-3 py-1 text-[11px] bg-[var(--r3)] text-[var(--r5)] border border-[var(--r4)]">
+                  <span className="px-3 py-1 text-xs bg-[var(--r3)] text-[var(--r5)] border border-[var(--r4)]">
                     {detail.status}
                   </span>
                 )}

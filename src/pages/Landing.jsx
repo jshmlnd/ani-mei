@@ -83,7 +83,7 @@ export default function Landing() {
               <Link
                 key={link.to}
                 to={link.to}
-                className={`px-4 py-2 text-sm   transition-all duration-300 ${
+                className={`tap-link px-4 py-2 text-sm transition-all duration-300 ${
                   link.primary
                     ? 'bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]'
                     : 'text-[var(--r5)] hover:text-[var(--r7)] hover:bg-[var(--r3)]'
@@ -200,7 +200,7 @@ export default function Landing() {
                       loading="lazy"
                     />
                   </div>
-                  <p className="mt-2 text-[11px] text-[var(--text-muted)] text-center max-w-24 md:max-w-28 truncate group-hover/card:text-[var(--accent)] transition-colors duration-300">
+                  <p className="mt-2 text-xs text-[var(--text-muted)] text-center max-w-24 md:max-w-28 truncate group-hover/card:text-[var(--accent)] transition-colors duration-300">
                     {getDisplayTitle(anime)}
                   </p>
                 </Link>
@@ -212,7 +212,7 @@ export default function Landing() {
 
       {/* Footer */}
       <div className="relative z-10 px-6 pb-6">
-        <p className="text-[var(--text-muted)] text-[11px] text-center flex items-center justify-center gap-1.5">
+        <p className="text-[var(--text-muted)] text-xs text-center flex items-center justify-center gap-1.5">
           <Heart size="12" className="text-[var(--accent)] animate-heart-beat" fill="currentColor" />
           Built with love for jimei!
         </p>

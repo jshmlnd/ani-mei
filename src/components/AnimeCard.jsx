@@ -63,7 +63,7 @@ export default function AnimeCard({ anime, className = '' }) {
         {/* Format badge */}
         {displayFormat && (
           <div className="absolute top-2.5 left-2.5 z-10">
-            <span className="px-2.5 py-1 text-[10px] uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
+            <span className="px-2.5 py-1 text-xs uppercase tracking-wide bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
               {String(displayFormat).replace('_', ' ')}
             </span>
           </div>
@@ -72,7 +72,7 @@ export default function AnimeCard({ anime, className = '' }) {
         {/* Airing badge */}
         {anime.nextAiringEpisode && (
           <div className="absolute bottom-14 left-2.5 z-10">
-            <span className="inline-flex items-center gap-1.5 px-2 py-1 text-[10px] bg-[var(--r0)] text-[var(--mint)]"><span className="bead bead-mint" style={{ '--b': '8px' }} />
+            <span className="inline-flex items-center gap-1.5 px-2 py-1 text-xs bg-[var(--r0)] text-[var(--mint)]"><span className="bead bead-mint" style={{ '--b': '8px' }} />
               Ep {anime.nextAiringEpisode.episode} airing
             </span>
           </div>

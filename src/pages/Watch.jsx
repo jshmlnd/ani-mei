@@ -259,7 +259,7 @@ export default function Watch() {
                 error={null}
               />
               {anime.aniId && (
-                <p className="mt-3 text-[10px] text-[var(--text-muted)] truncate">
+                <p className="mt-3 text-xs text-[var(--text-muted)] truncate">
                   AniList #{anime.aniId}{anime.malId ? ` · MAL #${anime.malId}` : ''}
                 </p>
               )}
@@ -404,7 +404,7 @@ export default function Watch() {
                         />
                         <div className="flex-1 min-w-0">
                           <p className="text-xs text-[var(--r7)] truncate">{char.name?.full}</p>
-                          <p className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">Main</p>
+                          <p className="text-xs text-[var(--text-muted)] uppercase tracking-wider">Main</p>
                         </div>
                       </div>
                     ))}

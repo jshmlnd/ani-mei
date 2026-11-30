@@ -259,7 +259,7 @@ export default function ManhwaRead() {
           </button>
           <div className="flex-1 min-w-0">
             <div className="text-sm text-[var(--r7)] truncate">{loadingMeta ? 'Loading...' : title || 'Manhwa'}</div>
-            <p className="text-[11px] text-[#a188ad]">
+            <p className="text-xs text-[#a188ad]">
               {chapter ? chapterLabel(chapter) : 'Chapter'}
               {(total ?? chaptersAsc.length) > 0 && ` · ${idx >= 0 ? idx + 1 : '–'} / ${total ?? chaptersAsc.length}`}
             </p>
@@ -272,7 +272,7 @@ export default function ManhwaRead() {
               <button
                 key={q.v}
                 onClick={() => changeQuality(q.v)}
-                className={`px-3 py-1 text-[11px]   transition-all ${
+                className={`px-3 py-1 text-xs   transition-all ${
                   quality === q.v
                     ? 'bg-[var(--accent)] text-[var(--r0)]'
                     : 'text-[#a188ad] hover:text-[var(--r7)]'

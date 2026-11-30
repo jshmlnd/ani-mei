@@ -50,7 +50,7 @@ export default function EpisodeSelector({ totalEpisodes, currentEpisode, onEpiso
 
       <div
         ref={gridRef}
-        className="relative grid grid-cols-8 sm:grid-cols-10 md:grid-cols-[repeat(14,minmax(0,1fr))] gap-y-2 max-h-[300px] overflow-y-auto pr-1"
+        className="relative grid grid-cols-6 sm:grid-cols-10 md:grid-cols-[repeat(14,minmax(0,1fr))] gap-y-2 max-h-[300px] overflow-y-auto pr-1"
       >
         {Array.from({ length: end - start + 1 }, (_, i) => {
           const ep = start + i;

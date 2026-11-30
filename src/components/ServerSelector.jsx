@@ -63,7 +63,7 @@ export default function ServerSelector({
     return (
       <div className="py-4 px-3 border border-[var(--border-subtle)] text-center">
         <p className="text-xs text-[var(--text-muted)]">No servers available for this episode</p>
-        <p className="text-[10px] text-[var(--text-muted)] mt-1">Try switching episode or check back later</p>
+        <p className="text-xs text-[var(--text-muted)] mt-1">Try switching episode or check back later</p>
       </div>
     );
   }
@@ -84,10 +84,10 @@ export default function ServerSelector({
             <div key={type} className="space-y-1.5">
               <div className="flex items-center gap-1.5">
                 <TypeIcon className="w-3 h-3 text-[var(--text-muted)]" />
-                <span className="text-[10px] tracking-widest text-[var(--text-muted)] uppercase">
+                <span className="text-xs tracking-widest text-[var(--text-muted)] uppercase">
                   {formatType(type)}
                 </span>
-                <span className="text-[10px] text-[var(--text-muted)]">• {list.length}</span>
+                <span className="text-xs text-[var(--text-muted)]">• {list.length}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {list.map((srv, i) => {
@@ -116,9 +116,9 @@ export default function ServerSelector({
       {selected && (
         <div className="flex items-center gap-2.5 pt-3 border-t border-[var(--border-subtle)] mt-3">
           <span className="bead bead-lit" style={{ "--b": "8px" }} />
-          <span className="text-[11px] text-[var(--text-muted)]">
+          <span className="text-xs text-[var(--text-muted)]">
             Playing via <span className="text-[var(--text-secondary)]">{selected.name}</span>
-            <span className="ml-1 px-1.5 py-0.5 text-[10px] bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
+            <span className="ml-1 px-1.5 py-0.5 text-xs bg-[var(--r3)] text-[var(--accent)] border border-[var(--r4)]">
               {formatType(selected.type)}
             </span>
           </span>

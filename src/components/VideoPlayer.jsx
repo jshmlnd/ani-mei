@@ -1553,14 +1553,15 @@ const initHls = useCallback(() => {
               <SkipForward className="w-4 h-4" />
             </button>
 
-            <span className="text-[var(--r7)] text-[11px] sm:text-xs tabular whitespace-nowrap">
+            <span className="text-[var(--r7)] text-xs sm:text-xs tabular whitespace-nowrap">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
 
             <div className="flex-1" />
 
-            <div className="flex items-center gap-1">
-              <button className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" onClick={toggleMute}>
+            {/* Phones use the hardware volume keys; the bar keeps its room for 44px controls. */}
+            <div className="hidden sm:flex items-center gap-1">
+              <button className="p-1.5 text-[var(--r7)] hover:text-[var(--accent)] cursor-pointer transition-colors" aria-label="Mute" onClick={toggleMute}>
                 {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : volume < 0.5 ? <Volume1 className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
               <input
@@ -1586,7 +1587,7 @@ const initHls = useCallback(() => {
                 </button>
                 {showSubtitleMenu && (
                   <div className="absolute bottom-full right-0 mb-2 glass-panel cursor-pointer z-50 p-2 min-w-[140px] max-w-[220px]" onClick={(e) => e.stopPropagation()}>
-                    <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Subtitles</div>
+                    <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Subtitles</div>
                     <button
                       className={`block w-full text-left px-3 py-1.5 text-sm  transition-colors ${selectedSubtitle === -1 ? 'bg-[var(--accent)] text-[var(--r0)] ' : 'text-[var(--text-secondary)] hover:bg-[var(--r3)]'}`}
                       onClick={() => selectSubtitle(-1)}
@@ -1620,11 +1621,11 @@ const initHls = useCallback(() => {
                 title="Playback speed (< >)"
               >
                 <Gauge className="w-4 h-4" />
-                {playbackRate !== 1 && <span className="text-[10px] ml-0.5">{playbackRate}x</span>}
+                {playbackRate !== 1 && <span className="text-xs ml-0.5">{playbackRate}x</span>}
               </button>
               {showSpeedMenu && (
                 <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 min-w-[80px]" onClick={(e) => e.stopPropagation()}>
-                  <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Speed</div>
+                  <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Speed</div>
                   {speeds.map(s => (
                     <button
                       key={s}
@@ -1649,7 +1650,7 @@ const initHls = useCallback(() => {
                 </button>
                 {showQualityMenu && (
                   <div className="absolute bottom-full right-0 mb-2 glass-panel z-50 p-2 w-32" onClick={(e) => e.stopPropagation()}>
-                    <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Quality</div>
+                    <div className="text-xs text-[var(--text-muted)] uppercase tracking-wide px-2 pb-1">Quality</div>
                     {[{ index: -1, label: 'Auto' }, ...availableLevels.map((l) => ({ index: l.index, label: `${l.height}p` }))].map((opt) => (
                       <button
                         key={opt.index}

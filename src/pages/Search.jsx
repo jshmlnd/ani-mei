@@ -229,7 +229,7 @@ export default function Search() {
                       {t.label}
                     </button>
                   ))}
-                  <span className="ml-1 text-[11px] text-[var(--text-muted)] hidden sm:inline">
+                  <span className="ml-1 text-xs text-[var(--text-muted)] hidden sm:inline">
                     Hentai is excluded from results
                   </span>
                 </div>

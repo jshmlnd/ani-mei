@@ -16,9 +16,9 @@ import { recentShows } from '@/lib/progress';
 
 // Spotlight side column: shows Jimei opened on this device (newest first, with
 // their bead strips), topped up with more trending titles so it is never sparse.
-function AsideItem({ it }) {
+function AsideItem({ it, className = 'flex' }) {
   return (
-    <Link to={it.to} className="card-hover flex gap-3 bg-[var(--r1)] p-2">
+    <Link to={it.to} className={`card-hover ${className} gap-3 bg-[var(--r1)] p-2`}>
       <div className="w-12 flex-none aspect-[3/4] bg-[var(--r3)] overflow-hidden flex items-center justify-center">
         {it.poster ? (
           <img src={it.poster} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" loading="lazy" />
@@ -35,7 +35,8 @@ function AsideItem({ it }) {
   );
 }
 
-function AsideGroup({ title, items }) {
+// phoneLimit: phones show only the first few so the rows below stay close.
+function AsideGroup({ title, items, phoneLimit = Infinity }) {
   if (!items.length) return null;
   return (
     <div>
@@ -44,7 +45,7 @@ function AsideGroup({ title, items }) {
         {title}
       </h2>
       <div className="grid sm:grid-cols-2 lg:grid-cols-1 gap-2">
-        {items.map((it) => <AsideItem key={it.key} it={it} />)}
+        {items.map((it, i) => <AsideItem key={it.key} it={it} className={i >= phoneLimit ? 'hidden sm:flex' : 'flex'} />)}
       </div>
     </div>
   );
@@ -75,7 +76,7 @@ function SpotlightAside({ shows, more }) {
     <TextureCard>
       <div className="p-4 space-y-5">
         <AsideGroup title="Continue for Jimei" items={continuing} />
-        <AsideGroup title="Also trending" items={extra} />
+        <AsideGroup title="Also trending" items={extra} phoneLimit={2} />
       </div>
     </TextureCard>
   );
@@ -96,7 +97,7 @@ function AnimeRow({ title, subtitle, linkTo, linkText, children }) {
           {linkTo && (
             <Link
               to={linkTo}
-              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 px-4 py-2 text-sm text-[var(--accent)] hover:text-[var(--r7)] hover:bg-[var(--r3)] border-2 border-[var(--r4)] hover:border-[var(--accent)] transition-colors duration-100"
+              className="tap-link inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 px-4 py-2 text-sm text-[var(--accent)] hover:text-[var(--r7)] hover:bg-[var(--r3)] border-2 border-[var(--r4)] hover:border-[var(--accent)] transition-colors duration-100"
             >
               {linkText || 'View All'}
               <ChevronRight className="w-3.5 h-3.5" />

@@ -154,6 +154,20 @@ h1, h2, h3, h4, h5, h6, .font-pixel {
   text-wrap: balance;
 }
 
+/* Touch screens: every control is at least a 44px target, and form fields use
+   16px text so iOS Safari does not zoom the page when one is focused. Desktop
+   (fine pointer) keeps the denser sizes. */
+@media (pointer: coarse) {
+  button, [role="button"], [role="tab"], select,
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+  button, [role="button"] { min-width: 44px; }
+  .tap-link, footer li > a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  footer ul > * + * { margin-top: 0 !important; }
+  /* Opt-out for rows of small indicators that also have a swipe gesture. */
+  .tap-compact { min-width: 0 !important; }
+  input, select, textarea { font-size: max(16px, 1em); }
+}
+
 /* Tabular numerals for episode counts, scores and times. */
 .tabular { font-variant-numeric: tabular-nums; }
 

@@ -56,7 +56,7 @@ function GenreIndex({ counts, onPick }) {
             >
               {g}
               {n > 0 && (
-                <span className="ml-2 text-[11px] text-[var(--text-muted)] group-hover:text-[var(--accent)]">
+                <span className="ml-2 text-xs text-[var(--text-muted)] group-hover:text-[var(--accent)]">
                   {n}
                 </span>
               )}

@@ -103,17 +103,17 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
-          <Link to="/" className="flex items-center gap-2 shrink-0 group">
+          <Link to="/" className="tap-link flex items-center gap-2 shrink-0 group" aria-label="Animei home">
             <Wordmark className="text-[26px]" />
           </Link>
 
           {/* Desktop Nav */}
-          <div className="hidden md:flex items-center gap-1">
+          <div className="hidden lg:flex items-center gap-1">
             {navLinks.map((link) => (
               <Link
                 key={link.to}
                 to={link.to}
-                className={`relative px-4 py-2 text-sm   transition-all duration-300 ${
+                className={`tap-link relative px-4 py-2 text-sm transition-all duration-300 ${
                   isActive(link.to)
                     ? 'text-[var(--accent)] bg-[var(--r3)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--r7)] '
@@ -141,7 +141,7 @@ export default function Navbar() {
                   onFocus={() => searchQuery.trim().length >= 2 && setShowSuggestions(true)}
                 />
                 {!searchQuery && (
-                  <kbd className="absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono text-[var(--text-muted)] bg-[var(--r3)] border border-[var(--border-subtle)] pointer-events-none">
+                  <kbd className="absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-xs font-mono text-[var(--text-muted)] bg-[var(--r3)] border border-[var(--border-subtle)] pointer-events-none">
                     /
                   </kbd>
                 )}
@@ -153,7 +153,7 @@ export default function Navbar() {
               <div className="absolute top-full right-0 mt-2 w-80 max-h-[70vh] overflow-y-auto glass-panel z-50 animate-slide-in-down" style={{ animationDuration: '0.25s' }}>
                 {suggestions.length > 0 && (
                   <>
-                    <p className="flex items-center gap-1.5 px-3 pt-3 pb-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <p className="flex items-center gap-1.5 px-3 pt-3 pb-1 text-xs uppercase tracking-wider text-[var(--text-muted)]">
                       <Clapperboard className="w-3 h-3" />
                       Anime
                     </p>
@@ -186,7 +186,7 @@ export default function Navbar() {
                 )}
                 {mangaSuggestions.length > 0 && (
                   <>
-                    <p className="flex items-center gap-1.5 px-3 pt-3 pb-1 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <p className="flex items-center gap-1.5 px-3 pt-3 pb-1 text-xs uppercase tracking-wider text-[var(--text-muted)]">
                       <BookOpen className="w-3 h-3" />
                       Manga & Manhwa
                     </p>
@@ -240,7 +240,7 @@ export default function Navbar() {
 
           {/* Mobile menu button */}
           <button
-            className="md:hidden p-2 hover:bg-[var(--r3)] transition-colors"
+            className="lg:hidden p-2 hover:bg-[var(--r3)] transition-colors"
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label="Toggle menu"
           >
@@ -255,13 +255,13 @@ export default function Navbar() {
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="md:hidden glass-panel border-t border-[var(--border-subtle)] animate-slide-in-down" style={{ animationDuration: '0.2s' }}>
+        <div className="lg:hidden glass-panel border-t border-[var(--border-subtle)] animate-slide-in-down" style={{ animationDuration: '0.2s' }}>
           <div className="px-4 py-3 space-y-1">
             {navLinks.map((link) => (
               <Link
                 key={link.to}
                 to={link.to}
-                className={`block px-4 py-2.5 text-sm   transition-all ${
+                className={`tap-link w-full px-4 py-2.5 text-sm transition-all ${
                   isActive(link.to)
                     ? 'text-[var(--accent)] bg-[var(--r3)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--r7)] '

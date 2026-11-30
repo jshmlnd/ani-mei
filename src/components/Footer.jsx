@@ -10,7 +10,7 @@ export default function Footer() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div className="md:col-span-1">
-              <Link to="/" className="inline-flex items-center gap-2 mb-4 group">
+              <Link to="/" className="tap-link inline-flex items-center gap-2 mb-4 group" aria-label="Animei home">
                 <Wordmark className="text-[30px]" />
               </Link>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed max-w-xs">
@@ -57,7 +57,7 @@ export default function Footer() {
 
           <div className="mt-10 pt-6 border-t border-[var(--border-subtle)] flex flex-col md:flex-row items-center justify-between gap-4">
             <p className="text-xs text-[var(--text-muted)]">
-              &copy; 2026 Animei. All rights reserved. <a href='/hentai' className="text-[var(--accent)] hover:underline underline-offset-4"> 18+ </a>
+              &copy; 2026 Animei. All rights reserved. <a href='/hentai' className="tap-link text-[var(--accent)] hover:underline underline-offset-4"> 18+ </a>
             </p>
             <div className="flex items-center gap-2">
               <Heart size="12" className="text-[var(--accent)] animate-heart-beat" fill="currentColor" />
