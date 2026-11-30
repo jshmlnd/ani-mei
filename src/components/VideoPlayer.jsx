@@ -3,7 +3,9 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from '@/components/icons';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex } from '../utils/videoTracks';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
+
+const hlsDescribe = (s) => ({ lang: s.lang, label: s.name });
 
 const MAX_HLS_RETRIES = 2;
 
@@ -236,11 +238,11 @@ export default function VideoPlayer({
   // exactly one language ever shows instead of all of them at once.
   const subOptions = useMemo(() => {
     const opts = [];
-    subtitles.forEach((s, i) => opts.push({
-      key: `hls-${i}`,
-      label: s.name || s.lang || `Track ${i + 1}`,
+    englishOnly(subtitles, hlsDescribe).forEach((s) => opts.push({
+      key: `hls-${s.index}`,
+      label: s.name || s.lang || `Track ${s.index + 1}`,
       kind: 'hls',
-      index: i,
+      index: s.index,
     }));
     extSubtitles.forEach((s, i) => opts.push({
       key: `ext-${s.url}-${i}`,
@@ -550,7 +552,7 @@ const initHls = useCallback(() => {
             default: !!track.default,
           }));
           setSubtitles(subs);
-          const defaultIdx = subs.findIndex(s => s.default);
+          const defaultIdx = englishOnly(subs, hlsDescribe).find(s => s.default)?.index ?? -1;
           if (defaultIdx >= 0) {
             const sel = { kind: 'hls', index: defaultIdx };
             setSelectedSub(sel);

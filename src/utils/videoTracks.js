@@ -13,7 +13,14 @@ export function findSubtitleOption(selection, subOptions) {
 }
 
 const isEnglish = (s) =>
-  /^en(-|$)/i.test(String(s?.lang || '')) || /^english\b/i.test(String(s?.label || '').trim());
+  /^en(g)?(-|$)/i.test(String(s?.lang || '')) || /^english\b/i.test(String(s?.label || '').trim());
+
+// Only English subtitles are offered. If none can be identified as English
+// (e.g. one unlabeled track), keep the list rather than leave the show bare.
+export function englishOnly(tracks, describe = (s) => s) {
+  const en = (tracks || []).filter((s) => isEnglish(describe(s)));
+  return en.length ? en : tracks || [];
+}
 
 // Signs & Songs / forced tracks only cover on-screen text and lyrics, yet
 // providers often flag them `default` — picking one shows no dialogue at all.
