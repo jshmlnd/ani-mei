@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from '@/components/icons';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
+import { mediaErrorMessage } from '../utils/helpers';
 import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
 
 const hlsDescribe = (s) => ({ lang: s.lang, label: s.name });
@@ -731,11 +732,8 @@ const initHls = useCallback(() => {
       }
     };
     const onError = () => {
-      const videoErr = video.error;
-      const code = videoErr?.code;
-      const message = videoErr?.message || 'unknown error';
-      const detail = code ? ` (error code ${code}: ${message})` : '';
-      setError(`Video cannot be played${detail}`);
+      const message = mediaErrorMessage(video.error);
+      if (message) setError(message);
     };
 
     video.addEventListener('play', onPlay);
