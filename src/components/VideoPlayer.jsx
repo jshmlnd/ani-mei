@@ -4,6 +4,7 @@ import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Vo
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
 import { mediaErrorMessage } from '../utils/helpers';
+import { repairSegmentUrl } from '../api/streamRepair';
 import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
 
 const hlsDescribe = (s) => ({ lang: s.lang, label: s.name });
@@ -494,6 +495,12 @@ const initHls = useCallback(() => {
 
     if (Hls.isSupported()) {
       const hls = new Hls({
+        loader: class extends Hls.DefaultConfig.loader {
+          load(context, config, callbacks) {
+            context.url = repairSegmentUrl(context.url, src);
+            super.load(context, config, callbacks);
+          }
+        },
         maxBufferLength: 15,
         maxMaxBufferLength: 60,
         startLevel: -1,

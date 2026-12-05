@@ -108,12 +108,43 @@ export function swapHost(url, newHost) {
   }
 }
 
+function decodeToken(token) {
+  const base64 = token.replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+  return Array.from(binary, (c, i) => String.fromCharCode(c.charCodeAt(0) ^ (0x5a + i % 31))).join('');
+}
+
+function encodeToken(raw) {
+  const binary = Array.from(raw, (c, i) => String.fromCharCode(c.charCodeAt(0) ^ (0x5a + i % 31))).join('');
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// A repaired manifest can still contain a cached, dead segment host. The same
+// segment path is available on the healthy manifest host; retain the Worker's
+// token so its media processing stays intact.
+export function repairSegmentUrl(segmentUrl, manifestUrl) {
+  try {
+    const rawManifest = new URL(manifestUrl).searchParams.get('url');
+    if (!rawManifest) return segmentUrl;
+    const healthyHost = new URL(rawManifest).host;
+    const segment = new URL(segmentUrl);
+    const token = segment.searchParams.get('token');
+    if (!segment.pathname.endsWith('/api/proxy/ts') || !token) return segmentUrl;
+    const rawSegment = decodeToken(token);
+    if (new URL(rawSegment).host === healthyHost) return segmentUrl;
+    segment.searchParams.set('token', encodeToken(swapHost(rawSegment, healthyHost)));
+    return segment.toString();
+  } catch {
+    return segmentUrl;
+  }
+}
+
 // Verify `probeUrl` (the backend's token-proxied URL); if the upstream file is
 // gone, rebuild the URL on megaplay's currently-healthy CDN host using
 // `rebuild(healthyHost)` and verify that too. `probe` defaults to a HEAD on
 // the manifest; video streams pass probeHlsStream to also verify segments.
-// Returns the first working URL, or null if nothing verifies (caller keeps
-// the original so its existing error handling kicks in).
+// Returns the first working URL. If the manifest is live but its cached segment
+// host is dead, keep the repaired manifest so the player can repair that host.
 export async function repairProxiedUrl({ probeUrl, probe = probeUpstream, rebuild }) {
   if (!probeUrl) return null;
   if (await probe(probeUrl)) return probeUrl;
@@ -123,8 +154,9 @@ export async function repairProxiedUrl({ probeUrl, probe = probeUpstream, rebuil
 
   try {
     const candidate = rebuild(healthyHost);
-    if (candidate && candidate !== probeUrl && (await probe(candidate))) {
-      return candidate;
+    if (candidate && candidate !== probeUrl) {
+      if (await probe(candidate)) return candidate;
+      if (probe !== probeUpstream && (await probeUpstream(candidate))) return candidate;
     }
   } catch {
     return null;
