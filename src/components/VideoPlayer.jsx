@@ -728,6 +728,8 @@ const initHls = useCallback(() => {
 
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
+    // Speed can change from outside (watch-together); keep the menu label honest.
+    const onRateChange = () => setPlaybackRate(video.playbackRate);
     const onTimeUpdate = () => {
       setCurrentTime(video.currentTime);
       if (video.buffered.length > 0) {
@@ -753,6 +755,7 @@ const initHls = useCallback(() => {
 
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
+    video.addEventListener('ratechange', onRateChange);
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('durationchange', onDurationChange);
     video.addEventListener('waiting', onWaiting);
@@ -763,6 +766,7 @@ const initHls = useCallback(() => {
     return () => {
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
+      video.removeEventListener('ratechange', onRateChange);
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('durationchange', onDurationChange);
       video.removeEventListener('waiting', onWaiting);

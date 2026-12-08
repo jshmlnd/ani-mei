@@ -4,7 +4,9 @@ import { GradientHeading } from '@/components/ui/gradient-heading';
 import { TextureButton } from '@/components/ui/texture-button';
 import { TextureCard } from '@/components/ui/texture-card';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useWatchTogether } from '@/lib/useWatchTogether';
+import { makeRoomId } from '@/lib/together';
 import {
   getAnimeById,
   getDisplayTitle,
@@ -31,6 +33,10 @@ export default function Watch() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [showFullDesc, setShowFullDesc] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const room = searchParams.get('room');
+  const [videoEl, setVideoEl] = useState(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   // ---- Anime details ----
   useEffect(() => {
@@ -97,6 +103,38 @@ export default function Watch() {
     return groups;
   }, [availableTracks]);
   const selectedServer = servers[effectiveTrack]?.[0] || null;
+
+  // ---- Watch together ----
+  const together = useWatchTogether({
+    room,
+    media: { animeId: id, episode, track: effectiveTrack },
+    video: videoEl,
+    onRemoteMedia: (m) => {
+      if (String(m.animeId) !== String(id)) {
+        navigate(`/anime/${m.animeId}?ep=${m.episode}&room=${room}`);
+        return;
+      }
+      setEpisode(m.episode);
+      setTrack(m.track);
+    },
+  });
+  const roomUrl = (r) => `${window.location.origin}/anime/${id}?ep=${episode}&room=${r}`;
+  const copyRoomLink = async (r) => {
+    try {
+      await navigator.clipboard.writeText(roomUrl(r));
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch { /* clipboard blocked; the link is still in the address bar */ }
+  };
+  const startTogether = async () => {
+    const r = makeRoomId();
+    setSearchParams({ ep: String(episode), room: r }, { replace: true });
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Watch with me on Animei', url: roomUrl(r) }); return; }
+      catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    copyRoomLink(r);
+  };
 
   // ---- Stream ----
   // Only the latest request may land: switching 8 -> 2 while 8 is still
@@ -228,8 +266,31 @@ export default function Watch() {
                   title={`${title} - Episode ${episode}`}
                   onStreamRefresh={fetchStream}
                   audioTrack={effectiveTrack}
+                  onVideoReady={setVideoEl}
                 />
               </div>
+            )}
+
+            {/* Watch together */}
+            {room ? (
+              <button
+                type="button"
+                onClick={() => copyRoomLink(room)}
+                className="mt-3 w-full text-left text-sm text-[var(--accent)] hover:text-[var(--accent-deep)] transition-colors"
+                aria-live="polite"
+              >
+                {linkCopied
+                  ? 'Link copied'
+                  : together.blocked
+                    ? 'Tap play to catch up'
+                    : together.peers < 2
+                      ? 'Together · waiting for the other person'
+                      : 'Together · both here'}
+              </button>
+            ) : (
+              <TextureButton variant="secondary" className="mt-3 w-full" onClick={startTogether}>
+                {linkCopied ? 'Link copied' : 'Watch together'}
+              </TextureButton>
             )}
 
             {/* Episode Navigation */}
