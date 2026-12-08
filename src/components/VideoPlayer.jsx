@@ -148,6 +148,8 @@ export default function VideoPlayer({
   onStreamRefresh = null,
   // 'sub' | 'dub' — which audio language to play when the stream has several
   audioTrack = null,
+  // Watch-together reaches the <video> element through this.
+  onVideoReady = null,
 }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -195,6 +197,12 @@ export default function VideoPlayer({
   const [parsedTracks, setParsedTracks] = useState({});
   const parsedTracksRef = useRef(parsedTracks);
   const extSubtitlesRef = useRef(extSubtitles);
+  useEffect(() => {
+    onVideoReady?.(videoRef.current);
+    return () => onVideoReady?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount/unmount only
+  }, []);
+
   useEffect(() => {
     parsedTracksRef.current = parsedTracks;
     extSubtitlesRef.current = extSubtitles;
