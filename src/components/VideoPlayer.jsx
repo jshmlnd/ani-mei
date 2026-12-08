@@ -3,6 +3,8 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from '@/components/icons';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
+import { mediaErrorMessage, streamErrorMessage } from '../utils/helpers';
+import { repairSegmentUrl } from '../api/streamRepair';
 import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
 
 const hlsDescribe = (s) => ({ lang: s.lang, label: s.name });
@@ -146,6 +148,8 @@ export default function VideoPlayer({
   onStreamRefresh = null,
   // 'sub' | 'dub' — which audio language to play when the stream has several
   audioTrack = null,
+  // Watch-together reaches the <video> element through this.
+  onVideoReady = null,
 }) {
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
@@ -193,6 +197,12 @@ export default function VideoPlayer({
   const [parsedTracks, setParsedTracks] = useState({});
   const parsedTracksRef = useRef(parsedTracks);
   const extSubtitlesRef = useRef(extSubtitles);
+  useEffect(() => {
+    onVideoReady?.(videoRef.current);
+    return () => onVideoReady?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount/unmount only
+  }, []);
+
   useEffect(() => {
     parsedTracksRef.current = parsedTracks;
     extSubtitlesRef.current = extSubtitles;
@@ -493,6 +503,12 @@ const initHls = useCallback(() => {
 
     if (Hls.isSupported()) {
       const hls = new Hls({
+        loader: class extends Hls.DefaultConfig.loader {
+          load(context, config, callbacks) {
+            context.url = repairSegmentUrl(context.url, src);
+            super.load(context, config, callbacks);
+          }
+        },
         maxBufferLength: 15,
         maxMaxBufferLength: 60,
         startLevel: -1,
@@ -638,7 +654,7 @@ const initHls = useCallback(() => {
                 setError(
                   isPlaylist
                     ? `This episode's source was removed upstream (HTTP ${httpCode}) — try another episode`
-                    : `Stream blocked by CDN (HTTP ${httpCode}) — try a different server or episode`
+                    : streamErrorMessage(httpCode)
                 );
                 hls.destroy();
                 break;
@@ -649,7 +665,7 @@ const initHls = useCallback(() => {
                   hls.startLoad();
                 } else {
                   setIsLoading(false);
-                  setError('Stream blocked by CDN (403) — try a different server or episode');
+                  setError(streamErrorMessage(httpCode, data.details));
                   hls.destroy();
                 }
               } else if (hlsRetryRef.current < MAX_HLS_RETRIES) {
@@ -657,7 +673,7 @@ const initHls = useCallback(() => {
                 hls.startLoad();
               } else {
                 setIsLoading(false);
-                setError(`Network error: ${data.details || 'connection failed'}`);
+                setError(streamErrorMessage(httpCode, data.details));
                 hls.destroy();
               }
               break;
@@ -712,6 +728,8 @@ const initHls = useCallback(() => {
 
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
+    // Speed can change from outside (watch-together); keep the menu label honest.
+    const onRateChange = () => setPlaybackRate(video.playbackRate);
     const onTimeUpdate = () => {
       setCurrentTime(video.currentTime);
       if (video.buffered.length > 0) {
@@ -731,15 +749,13 @@ const initHls = useCallback(() => {
       }
     };
     const onError = () => {
-      const videoErr = video.error;
-      const code = videoErr?.code;
-      const message = videoErr?.message || 'unknown error';
-      const detail = code ? ` (error code ${code}: ${message})` : '';
-      setError(`Video cannot be played${detail}`);
+      const message = mediaErrorMessage(video.error);
+      if (message) setError(message);
     };
 
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
+    video.addEventListener('ratechange', onRateChange);
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('durationchange', onDurationChange);
     video.addEventListener('waiting', onWaiting);
@@ -750,6 +766,7 @@ const initHls = useCallback(() => {
     return () => {
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
+      video.removeEventListener('ratechange', onRateChange);
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('durationchange', onDurationChange);
       video.removeEventListener('waiting', onWaiting);
