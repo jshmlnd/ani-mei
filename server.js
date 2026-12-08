@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { attachTogether } from './together-server.js';
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), 'dist');
 const port = Number(globalThis.process?.env?.PORT) || 3000;
@@ -18,7 +19,7 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   if (!req.url || !['GET', 'HEAD'].includes(req.method)) {
     res.writeHead(405, { Allow: 'GET, HEAD' });
     res.end();
@@ -43,6 +44,9 @@ createServer((req, res) => {
   } else {
     createReadStream(target).pipe(res);
   }
-}).listen(port, '0.0.0.0', () => {
+});
+
+attachTogether(server);
+server.listen(port, '0.0.0.0', () => {
   console.log(`Animei listening on port ${port}`);
 });
