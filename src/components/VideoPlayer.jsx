@@ -3,7 +3,7 @@ import Hls from 'hls.js';
 import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Volume2, Minimize2, Maximize2, Subtitles, Gauge, PictureInPicture, PictureInPicture2 } from '@/components/icons';
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
-import { mediaErrorMessage } from '../utils/helpers';
+import { mediaErrorMessage, streamErrorMessage } from '../utils/helpers';
 import { repairSegmentUrl } from '../api/streamRepair';
 import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
 
@@ -654,7 +654,7 @@ const initHls = useCallback(() => {
                 setError(
                   isPlaylist
                     ? `This episode's source was removed upstream (HTTP ${httpCode}) — try another episode`
-                    : `Stream blocked by CDN (HTTP ${httpCode}) — try a different server or episode`
+                    : streamErrorMessage(httpCode)
                 );
                 hls.destroy();
                 break;
@@ -665,7 +665,7 @@ const initHls = useCallback(() => {
                   hls.startLoad();
                 } else {
                   setIsLoading(false);
-                  setError('Stream blocked by CDN (403) — try a different server or episode');
+                  setError(streamErrorMessage(httpCode, data.details));
                   hls.destroy();
                 }
               } else if (hlsRetryRef.current < MAX_HLS_RETRIES) {
@@ -673,7 +673,7 @@ const initHls = useCallback(() => {
                 hls.startLoad();
               } else {
                 setIsLoading(false);
-                setError(`Network error: ${data.details || 'connection failed'}`);
+                setError(streamErrorMessage(httpCode, data.details));
                 hls.destroy();
               }
               break;
