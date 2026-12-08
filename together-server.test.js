@@ -55,6 +55,15 @@ test('state relays to peer and replays to late joiner', async () => {
   a.ws.close(); c.ws.close();
 });
 
+test('hello reports how many seconds ago the room state was stored', async () => {
+  const a = await join('room00008');
+  a.ws.send(JSON.stringify(state(5)));
+  await new Promise((r) => setTimeout(r, 300));
+  const b = await join('room00008');
+  assert.ok(b.msg.age >= 0.25 && b.msg.age < 2, `age ${b.msg.age}`);
+  a.ws.close(); b.ws.close();
+});
+
 test('buffering relays but is not stored', async () => {
   const a = await join('room00003');
   const b = await join('room00003');

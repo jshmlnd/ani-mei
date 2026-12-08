@@ -111,7 +111,7 @@ export default function Watch() {
     video: videoEl,
     onRemoteMedia: (m) => {
       if (String(m.animeId) !== String(id)) {
-        navigate(`/anime/${m.animeId}?ep=${m.episode}&room=${room}`);
+        navigate(`/anime/${m.animeId}?ep=${m.episode}&room=${room}`, { replace: true }); // Back must not drag the room away
         return;
       }
       setEpisode(m.episode);

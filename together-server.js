@@ -24,7 +24,10 @@ export function attachTogether(server) {
     let room = rooms.get(id);
     if (!room) rooms.set(id, (room = { state: null, clients: new Set() }));
     room.clients.add(ws);
-    send(ws, { type: 'hello', state: room.state, peers: room.clients.size });
+    const hello = { type: 'hello', state: room.state, peers: room.clients.size };
+    // Age on the server's clock, so the joiner never compares two device clocks.
+    if (room.state) hello.age = (Date.now() - room.storedAt) / 1000;
+    send(ws, hello);
     broadcastPeers(room);
 
     ws.on('message', (data, isBinary) => {
@@ -32,7 +35,7 @@ export function attachTogether(server) {
       let msg;
       try { msg = JSON.parse(data); } catch { return; }
       if (!msg || !RELAYED.has(msg.type)) return; // drops pings and anything unknown
-      if (msg.type === 'state') room.state = msg;
+      if (msg.type === 'state') { room.state = msg; room.storedAt = Date.now(); }
       room.clients.forEach((c) => { if (c !== ws) send(c, msg); });
     });
 

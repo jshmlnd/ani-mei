@@ -1,61 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { expectedTime, needsSeek, shouldSend, GUARD_MS } from './together';
+import { createSync } from './together';
 
 const PING_MS = 25000; // Heroku drops idle sockets after 55s
-const sameMedia = (a, b) => !!a && !!b
-  && String(a.animeId) === String(b.animeId) && a.episode === b.episode && a.track === b.track;
 
 /**
  * Keeps this tab's <video> in step with the other person in `room`.
  * media: { animeId, episode, track } currently shown; onRemoteMedia(media) asks
  * the page to switch to what the room is watching. No room = no socket.
+ * The decisions live in createSync (tested); this wires it to React and the socket.
  */
 export function useWatchTogether({ room, media, video, onRemoteMedia }) {
   const [connected, setConnected] = useState(false);
   const [peers, setPeers] = useState(0);
   const [blocked, setBlocked] = useState(false);
 
-  const live = useRef({ media, video, onRemoteMedia });
-  useLayoutEffect(() => { live.current = { media, video, onRemoteMedia }; });
+  const live = useRef({ media, onRemoteMedia });
+  useLayoutEffect(() => { live.current = { media, onRemoteMedia }; });
   const wsRef = useRef(null);
-  const roomState = useRef(null);   // last state the room agreed on
-  const guardUntil = useRef(0);     // ignore our own video events until then
-  const pendingRemote = useRef(false); // asked the page to switch media, not there yet
+  const [sync, setSync] = useState(null);
 
-  const send = (msg) => {
-    const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
-  };
-  const snapshot = () => {
-    const { media: m, video: v } = live.current;
-    return {
-      type: 'state', ...m,
-      playing: !!v && !v.paused, time: v?.currentTime || 0, rate: v?.playbackRate || 1,
-      sentAt: Date.now(),
-    };
-  };
-  const play = (v) => v.play().catch(() => setBlocked(true)); // autoplay can refuse a remote play
-
-  const apply = (state) => {
-    roomState.current = state;
-    const { media: m, video: v, onRemoteMedia: switchTo } = live.current;
-    if (!sameMedia(state, m)) {
-      pendingRemote.current = true;
-      switchTo?.(state);
-      return;
-    }
-    pendingRemote.current = false;
-    if (!v) return; // applied once the player mounts
-    guardUntil.current = Date.now() + GUARD_MS;
-    if (v.playbackRate !== state.rate) v.playbackRate = state.rate;
-    if (needsSeek(v.currentTime, state)) v.currentTime = expectedTime(state);
-    if (state.playing && v.paused) play(v);
-    else if (!state.playing && !v.paused) v.pause();
-  };
-
-  // Socket: connect, reconnect with backoff, keep alive.
+  // Socket and sync controller: one per room.
   useEffect(() => {
     if (!room) return undefined;
+    const s = createSync({
+      send: (msg) => { if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify(msg)); },
+      getMedia: () => live.current.media,
+      onRemoteMedia: (m) => live.current.onRemoteMedia?.(m),
+      onBlocked: setBlocked,
+    });
+    setSync(s);
     let ws; let retry; let ping; let delay = 1000; let disposed = false;
 
     const connect = () => {
@@ -65,27 +38,13 @@ export function useWatchTogether({ room, media, video, onRemoteMedia }) {
       ws.onopen = () => {
         delay = 1000;
         setConnected(true);
-        ping = setInterval(() => send({ type: 'ping' }), PING_MS);
+        ping = setInterval(() => ws.send('{"type":"ping"}'), PING_MS);
       };
       ws.onmessage = (e) => {
         let msg;
         try { msg = JSON.parse(e.data); } catch { return; }
-        if (msg.type === 'hello') {
-          setPeers(msg.peers);
-          // Empty room (new, or the server restarted): our state seeds it.
-          if (msg.state) apply(msg.state);
-          else if (live.current.video) send((roomState.current = snapshot()));
-        } else if (msg.type === 'peers') {
-          setPeers(msg.peers);
-        } else if (msg.type === 'state') {
-          apply(msg);
-        } else if (msg.type === 'buffering') {
-          const v = live.current.video;
-          if (!v) return;
-          guardUntil.current = Date.now() + GUARD_MS;
-          if (msg.on) v.pause();
-          else if (roomState.current?.playing) play(v);
-        }
+        if (msg.type === 'hello' || msg.type === 'peers') setPeers(msg.peers);
+        s.receive(msg);
       };
       ws.onclose = () => {
         clearInterval(ping);
@@ -101,47 +60,15 @@ export function useWatchTogether({ room, media, video, onRemoteMedia }) {
       clearInterval(ping);
       ws?.close();
       wsRef.current = null;
+      setSync(null);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- helpers read live refs
   }, [room]);
 
-  // Player: catch up when it mounts, then report local actions.
+  // Player: hand each mounted <video> to the controller with the media it plays.
   useEffect(() => {
-    if (!room || !video) return undefined;
-    const rs = roomState.current;
-    if (rs && sameMedia(rs, live.current.media)) {
-      apply(rs);
-    } else if (rs && pendingRemote.current) {
-      // Page reset part of the media while switching (e.g. track); ask once more.
-      pendingRemote.current = false;
-      live.current.onRemoteMedia?.(rs);
-    } else {
-      // We changed episode/track/show ourselves, or are seeding the room.
-      const s = { ...snapshot(), playing: false, time: 0 };
-      roomState.current = s;
-      send(s);
-    }
-
-    const report = () => { if (shouldSend(guardUntil.current)) send((roomState.current = snapshot())); };
-    const onPlay = () => { setBlocked(false); report(); };
-    const onWaiting = () => send({ type: 'buffering', on: true });
-    const onPlaying = () => send({ type: 'buffering', on: false });
-    video.addEventListener('play', onPlay);
-    video.addEventListener('pause', report);
-    video.addEventListener('seeked', report);
-    video.addEventListener('ratechange', report);
-    video.addEventListener('waiting', onWaiting);
-    video.addEventListener('playing', onPlaying);
-    return () => {
-      video.removeEventListener('play', onPlay);
-      video.removeEventListener('pause', report);
-      video.removeEventListener('seeked', report);
-      video.removeEventListener('ratechange', report);
-      video.removeEventListener('waiting', onWaiting);
-      video.removeEventListener('playing', onPlaying);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- helpers read live refs
-  }, [room, video]);
+    if (!sync || !video) return undefined;
+    return sync.attach(video, live.current.media);
+  }, [sync, video]);
 
   return { connected, peers, blocked };
 }
