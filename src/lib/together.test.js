@@ -197,3 +197,36 @@ test('timing uses the local receive clock and the server-reported age', () => {
   v.fire('canplay');
   assert.ok(Math.abs(v.currentTime - 13) < 0.01, `got ${v.currentTime}`);
 });
+
+// ---- YouTube media: the room can carry a video the Animei player doesn't show ----
+const YT = { v: 'aaaaaaaaaaa', list: null };
+
+test('room on YouTube while this page is not: asks the page to switch', () => {
+  const { sync, remote } = setup();
+  sync.receive(roomMsg({ yt: YT }));
+  assert.equal(remote.length, 1);
+  assert.deepEqual(remote[0].yt, YT);
+});
+
+test('same YouTube video ignores Animei episode and track', () => {
+  const page = { ...EP, episode: 9, track: 'dub', yt: YT };
+  const { sync, remote } = setup({ media: page });
+  const v = new FakeVideo();
+  sync.receive(roomMsg({ yt: YT, time: 50, playing: false }));
+  sync.attach(v, page);
+  assert.equal(remote.length, 0);
+  assert.equal(v.currentTime, 50);
+});
+
+test('a different video in the same playlist is a media change', () => {
+  const list = 'PLwLSw1_eDZl10YPPR7qDsVf10wZfYnIMK';
+  const { sync, remote } = setup({ media: { ...EP, yt: { v: 'aaaaaaaaaaa', list } } });
+  sync.receive(roomMsg({ yt: { v: 'bbbbbbbbbbb', list } }));
+  assert.equal(remote.length, 1);
+});
+
+test('room back on the Animei player while this page shows YouTube: asks the page to switch', () => {
+  const { sync, remote } = setup({ media: { ...EP, yt: YT } });
+  sync.receive(roomMsg());
+  assert.equal(remote.length, 1);
+});
