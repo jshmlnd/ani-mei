@@ -50,18 +50,16 @@ export default function YouTubePlayer({ yt, onVideoReady, onVideoChange, onBack 
             wrapper.start();
             callbacks.current.onVideoReady?.(wrapper);
           },
-          onStateChange: (e) => {
-            wrapper.handleState(e.data);
-            if (e.data === 1 || e.data === 5) {
-              const now = player.getVideoData?.().video_id;
-              if (now && now !== yt.v) callbacks.current.onVideoChange?.(now);
-            }
-          },
+          onStateChange: (e) => wrapper.handleState(e.data),
           onPlaybackRateChange: () => wrapper.handleRate(),
           onError: (e) => setFailure(youtubeErrorMessage(e.data)),
         },
       });
-      wrapper = createYouTubeVideo(player);
+      wrapper = createYouTubeVideo(player, {
+        videoId: yt.v,
+        getVideoId: () => player.getVideoData?.()?.video_id,
+        onVideoChange: (id) => callbacks.current.onVideoChange?.(id),
+      });
     }).catch((err) => { if (!disposed) setFailure(err.message); });
 
     return () => {

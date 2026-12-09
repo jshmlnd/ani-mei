@@ -43,8 +43,8 @@ export default function Watch() {
   const [ytInputError, setYtInputError] = useState(false);
   // The room can watch a YouTube video instead of the Animei stream; it lives in the URL.
   const yt = useMemo(
-    () => validYt({ v: searchParams.get('yt'), list: searchParams.get('list') }),
-    [searchParams],
+    () => (room ? validYt({ v: searchParams.get('yt'), list: searchParams.get('list') }) : null),
+    [room, searchParams],
   );
   const setYt = (next) => setSearchParams((p) => {
     const q = new URLSearchParams(p);

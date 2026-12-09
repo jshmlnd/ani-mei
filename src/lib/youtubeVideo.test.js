@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createYouTubeVideo } from './youtubeVideo.js';
 
 class FakePlayer {
-  time = 0; rate = 1; calls = [];
+  time = 0; rate = 1; calls = []; videoId = 'aaaaaaaaaaa';
+  getVideoData() { return { video_id: this.videoId }; }
   getCurrentTime() { return this.time; }
   seekTo(t, allow) { this.calls.push(['seekTo', t, allow]); this.time = t; }
   getPlaybackRate() { return this.rate; }
@@ -43,7 +44,7 @@ test('a jump while paused is a seek', () => {
   assert.equal(events.filter((e) => e === 'seeked').length, 1);
 });
 
-test('player states become play, pause, waiting and playing events', () => {
+test('player states become play, pause and playing events (a start from pause also says play)', () => {
   const { video, events } = setup();
   video.handleReady();
   video.handleState(2);
@@ -51,7 +52,7 @@ test('player states become play, pause, waiting and playing events', () => {
   video.handleState(2);
   video.handleState(3);
   video.handleState(1);
-  assert.deepEqual(events.filter((e) => e !== 'canplay'), ['pause', 'play', 'pause', 'waiting', 'playing']);
+  assert.deepEqual(events.filter((e) => e !== 'canplay'), ['pause', 'play', 'pause', 'play', 'playing']);
 });
 
 test('readyState follows ready and buffering', () => {
@@ -132,4 +133,128 @@ test('createSync drives the wrapper: remote play seeks and plays; a refused star
   assert.deepEqual(player.calls.filter((c) => c[0] !== 'destroy').map((c) => c[0]), ['setPlaybackRate', 'seekTo', 'playVideo']);
   await new Promise((r) => setTimeout(r, 40)); // the fake player never starts
   assert.deepEqual(blocked, [true]);
+});
+
+test('canplay fires again after every buffering stall, not once per player', () => {
+  const { video, events } = setup();
+  video.handleReady();
+  video.handleState(2);
+  video.handleState(3);
+  video.handleState(1);
+  video.handleState(3);
+  video.handleState(1);
+  assert.equal(events.filter((e) => e === 'canplay').length, 3);
+});
+
+test('a cued video counts as ready', () => {
+  const { video } = setup();
+  video.handleReady();
+  video.handleState(5);
+  assert.equal(video.readyState, 4);
+});
+
+test('waiting fires only when buffering interrupts playback', () => {
+  const { video, events } = setup();
+  video.handleReady();
+  video.handleState(2);
+  video.handleState(3); // starting or seeking from pause: not a stall
+  assert.equal(events.includes('waiting'), false);
+  video.handleState(1);
+  video.handleState(3); // stalled mid-playback
+  assert.equal(events.filter((e) => e === 'waiting').length, 1);
+});
+
+test('time that real playback explains is not a seek across a play-to-pause tick', () => {
+  const { clock, player, video, events } = setup();
+  video.handleReady();
+  video.handleState(1);
+  video.tick();
+  clock.t += 500; player.time += 0.5;
+  video.handleState(2); // paused between ticks, 0.5s of playback happened
+  video.tick();
+  assert.equal(events.filter((e) => e === 'seeked').length, 0);
+});
+
+test('play() rejects when the player falls back to unstarted or cued, and keeps waiting through buffering', async () => {
+  const a = setup({ timeoutMs: 1000 });
+  a.video.handleReady();
+  const pa = a.video.play();
+  a.video.handleState(3);
+  a.video.handleState(-1); // a blocked autoplay bounces back
+  await assert.rejects(pa, (e) => e.name === 'NotAllowedError');
+  const b = setup({ timeoutMs: 1000 });
+  b.video.handleReady();
+  const pb = b.video.play();
+  b.video.handleState(3);
+  b.video.handleState(1);
+  await pb;
+});
+
+test('a playlist advance is reported once, silences the old player, and sends no stale state', () => {
+  const changes = [];
+  const { clock, player, video, events } = setup({ videoId: 'aaaaaaaaaaa', getVideoId: () => player.videoId, onVideoChange: (id) => changes.push(id) });
+  video.handleReady();
+  video.handleState(1);
+  video.tick();
+  events.length = 0; // from here on, nothing may be reported
+  player.videoId = 'bbbbbbbbbbb';
+  player.time = 0; clock.t += 500;
+  video.tick(); // the poll can see the new video before any state event
+  video.handleState(1);
+  assert.deepEqual(changes, ['bbbbbbbbbbb']);
+  assert.equal(video.isConnected, false);
+  assert.equal(events.filter((e) => ['seeked', 'play', 'playing'].includes(e)).length, 0);
+});
+
+test('a playlist-only start reports the first video it lands on', () => {
+  const changes = [];
+  const { player, video } = setup({ videoId: null, getVideoId: () => player.videoId, onVideoChange: (id) => changes.push(id) });
+  video.handleReady();
+  video.handleState(1);
+  assert.deepEqual(changes, ['aaaaaaaaaaa']);
+});
+
+test('createSync: an update that lands during buffering does not mute the tab afterwards', async () => {
+  const { createSync } = await import('./together.js');
+  const media = { animeId: 'a', episode: 1, track: 'sub', yt: { v: 'aaaaaaaaaaa', list: null } };
+  const sent = [];
+  const clock = { t: 100000 };
+  const sync = createSync({ send: (m) => sent.push(m), getMedia: () => media, onRemoteMedia() {}, onBlocked() {}, now: () => clock.t });
+  const { player, video } = setup({ now: () => clock.t });
+  video.handleReady();
+  video.handleState(2);
+  sync.attach(video, media);
+  sync.receive({ type: 'state', ...media, playing: false, time: 300, rate: 1 });
+  video.handleState(3); // the seek buffers
+  clock.t += 3000;
+  sync.receive({ type: 'state', ...media, playing: false, time: 300, rate: 1 }); // arrives mid-buffer
+  video.handleState(2); // buffering ends
+  clock.t += 3000; // past the echo guard
+  sent.length = 0;
+  player.time = 40;
+  video.handleState(1); // the user presses play
+  assert.ok(sent.some((m) => m.type === 'state' && m.playing), 'play must be reported');
+});
+
+test('createSync: tapping play after a blocked autoplay catches up and clears the hint', async () => {
+  const { createSync } = await import('./together.js');
+  const media = { animeId: 'a', episode: 1, track: 'sub', yt: { v: 'aaaaaaaaaaa', list: null } };
+  const sent = [];
+  const blocked = [];
+  const clock = { t: 100000 };
+  const sync = createSync({ send: (m) => sent.push(m), getMedia: () => media, onRemoteMedia() {}, onBlocked: (b) => blocked.push(b), now: () => clock.t });
+  const { player, video } = setup({ now: () => clock.t, timeoutMs: 10 });
+  video.handleReady();
+  video.handleState(5);
+  sync.attach(video, media);
+  sync.receive({ type: 'state', ...media, playing: true, time: 100, rate: 1 });
+  await new Promise((r) => setTimeout(r, 30)); // nothing starts: blocked
+  assert.deepEqual(blocked, [true]);
+  clock.t += 30000;
+  sent.length = 0;
+  video.handleState(3);
+  video.handleState(1); // the user taps play inside the iframe
+  assert.deepEqual(blocked, [true, false]);
+  assert.equal(sent.filter((m) => m.type === 'state').length, 0, 'must not send the stale position');
+  assert.ok(player.calls.some((c) => c[0] === 'seekTo' && Math.abs(c[1] - 130) < 0.5), 'catches up to the room');
 });
