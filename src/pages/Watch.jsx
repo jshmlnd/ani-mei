@@ -7,6 +7,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useWatchTogether } from '@/lib/useWatchTogether';
 import { makeRoomId } from '@/lib/together';
+import { parseYouTubeLink, validYt } from '@/lib/youtube';
 import {
   getAnimeById,
   getDisplayTitle,
@@ -16,6 +17,7 @@ import {
 } from '../api/apiService';
 import { stripHtml, formatDate } from '../utils/helpers';
 import VideoPlayer from '../components/VideoPlayer';
+import YouTubePlayer from '../components/YouTubePlayer';
 import EpisodeSelector from '../components/EpisodeSelector';
 import ServerSelector from '../components/ServerSelector';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -37,6 +39,21 @@ export default function Watch() {
   const room = searchParams.get('room');
   const [videoEl, setVideoEl] = useState(null);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [ytInput, setYtInput] = useState('');
+  const [ytInputError, setYtInputError] = useState(false);
+  // The room can watch a YouTube video instead of the Animei stream; it lives in the URL.
+  const yt = useMemo(
+    () => validYt({ v: searchParams.get('yt'), list: searchParams.get('list') }),
+    [searchParams],
+  );
+  const setYt = (next) => setSearchParams((p) => {
+    const q = new URLSearchParams(p);
+    q.delete('yt');
+    q.delete('list');
+    if (next?.v) q.set('yt', next.v);
+    if (next?.list) q.set('list', next.list);
+    return q;
+  }, { replace: true });
 
   // ---- Anime details ----
   useEffect(() => {
@@ -107,18 +124,38 @@ export default function Watch() {
   // ---- Watch together ----
   const together = useWatchTogether({
     room,
-    media: { animeId: id, episode, track: effectiveTrack },
+    media: { animeId: id, episode, track: effectiveTrack, yt },
     video: videoEl,
     onRemoteMedia: (m) => {
+      const next = validYt(m.yt);
+      if (m.yt && !next) return; // a YouTube video we can't trust: ignore it
       if (String(m.animeId) !== String(id)) {
-        navigate(`/anime/${m.animeId}?ep=${m.episode}&room=${room}`, { replace: true }); // Back must not drag the room away
+        const q = new URLSearchParams({ ep: String(m.episode), room });
+        if (next?.v) q.set('yt', next.v);
+        if (next?.list) q.set('list', next.list);
+        navigate(`/anime/${m.animeId}?${q}`, { replace: true }); // Back must not drag the room away
         return;
       }
+      if (next) { setYt(next); return; }
+      if (yt) setYt(null);
       setEpisode(m.episode);
       setTrack(m.track);
     },
   });
-  const roomUrl = (r) => `${window.location.origin}/anime/${id}?ep=${episode}&room=${r}`;
+  const roomUrl = (r) => {
+    const q = new URLSearchParams({ ep: String(episode), room: r });
+    if (yt?.v) q.set('yt', yt.v);
+    if (yt?.list) q.set('list', yt.list);
+    return `${window.location.origin}/anime/${id}?${q}`;
+  };
+  const submitYt = (e) => {
+    e.preventDefault();
+    const next = parseYouTubeLink(ytInput);
+    setYtInputError(!next);
+    if (!next) return;
+    setYt(next);
+    setYtInput('');
+  };
   const copyRoomLink = async (r) => {
     try {
       await navigator.clipboard.writeText(roomUrl(r));
@@ -231,7 +268,15 @@ export default function Watch() {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
           <div className="space-y-5">
             {/* Video Player */}
-            {streamLoading ? (
+            {yt ? (
+              <YouTubePlayer
+                key={`${yt.v}:${yt.list}`}
+                yt={yt}
+                onVideoReady={setVideoEl}
+                onVideoChange={(v) => setYt({ ...yt, v })}
+                onBack={() => setYt(null)}
+              />
+            ) : streamLoading ? (
               <div className="w-full aspect-video bg-[var(--bg-surface)] flex items-center justify-center border border-[var(--border-subtle)]">
                 <div className="text-center">
                   <div className="flex justify-center items-end gap-1.5 h-5" aria-hidden="true">{[0, 1, 2, 3].map((i) => <span key={i} className="bead bead-drop" style={{ animationDelay: `${i * 0.16}s` }} />)}</div>
@@ -291,6 +336,22 @@ export default function Watch() {
               <TextureButton variant="secondary" className="mt-3 w-full" onClick={startTogether}>
                 {linkCopied ? 'Link copied' : 'Watch together'}
               </TextureButton>
+            )}
+
+            {room && (
+              <form onSubmit={submitYt} className="mt-3 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={ytInput}
+                  onChange={(e) => { setYtInput(e.target.value); setYtInputError(false); }}
+                  placeholder="Paste a YouTube video or playlist link"
+                  aria-label="YouTube link"
+                  className="min-w-0 flex-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                <TextureButton type="submit" variant="secondary">Watch on YouTube</TextureButton>
+                {yt && <TextureButton type="button" variant="secondary" onClick={() => setYt(null)}>Back to Animei player</TextureButton>}
+                {ytInputError && <p className="w-full text-xs text-[var(--error)]">That doesn't look like a YouTube link</p>}
+              </form>
             )}
 
             {/* Episode Navigation */}
