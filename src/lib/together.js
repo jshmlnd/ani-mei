@@ -25,8 +25,13 @@ export function shouldSend(guardUntil, now = Date.now()) {
 }
 
 const SEEK_MATCH_S = 0.5;
-const sameMedia = (a, b) => !!a && !!b
-  && String(a.animeId) === String(b.animeId) && a.episode === b.episode && a.track === b.track;
+// A room on YouTube matches only the same YouTube video (Animei episode and
+// track don't apply there); otherwise the Animei show, episode and track must match.
+const sameMedia = (a, b) => {
+  if (!a || !b) return false;
+  if (a.yt || b.yt) return !!a.yt && !!b.yt && a.yt.v === b.yt.v && a.yt.list === b.yt.list;
+  return String(a.animeId) === String(b.animeId) && a.episode === b.episode && a.track === b.track;
+};
 
 /**
  * Watch-together decisions, free of React and sockets so they can be tested.
