@@ -68,6 +68,10 @@ export default function Watch() {
         setEpisode(Math.max(1, parseInt(new URLSearchParams(window.location.search).get('ep'), 10) || 1));
         setTrack('sub');
         setStreamError(null);
+        // Don't show the previous anime's stream while this one loads.
+        setProviders([]);
+        setProviderId(null);
+        setQualityIndex(0);
         const data = await getAnimeById(id);
         if (!cancelled) setAnime(data);
       } catch {
@@ -205,6 +209,8 @@ export default function Watch() {
           return;
         } catch (e) {
           lastError = e;
+          // Superseded while this attempt was in flight: don't retry.
+          if (req !== streamReqRef.current) return;
         }
       }
       throw lastError;
@@ -214,6 +220,12 @@ export default function Watch() {
       if (req === streamReqRef.current) setStreamLoading(false);
     }
   }, [anime, episode, effectiveTrack]);
+
+  // Stable across renders: VideoPlayer re-initialises HLS whenever this changes.
+  const handleStreamRefresh = useCallback(
+    () => fetchStream({ fresh: true, server: provider?.id || null }),
+    [fetchStream, provider?.id],
+  );
 
   useEffect(() => {
     if (!anime) return;
@@ -333,7 +345,7 @@ export default function Watch() {
                   extSubtitles={stream.subtitles}
                   poster={anime.bannerImage || anime.coverImage?.large || anime.poster}
                   title={`${title} - Episode ${episode}`}
-                  onStreamRefresh={() => fetchStream({ fresh: true, server: provider?.id || null })}
+                  onStreamRefresh={handleStreamRefresh}
                   audioTrack={effectiveTrack}
                   onVideoReady={setVideoEl}
                 />

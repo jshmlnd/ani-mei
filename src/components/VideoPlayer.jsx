@@ -502,11 +502,6 @@ const initHls = useCallback(() => {
 
     if (Hls.isSupported()) {
       const hls = new Hls({
-        loader: class extends Hls.DefaultConfig.loader {
-          load(context, config, callbacks) {
-            super.load(context, config, callbacks);
-          }
-        },
         maxBufferLength: 15,
         maxMaxBufferLength: 60,
         startLevel: -1,
@@ -531,7 +526,7 @@ const initHls = useCallback(() => {
       engineRef.current = 'hls.js';
       dbg('engine: hls.js');
 
-      const playUrl = src; // already the Worker-proxied m3u8 when available
+      const playUrl = src; // TryEmbed /hls proxy URL (see the source contract above)
       hls.loadSource(playUrl);
       try {
         hls.attachMedia(video);
