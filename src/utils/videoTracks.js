@@ -56,3 +56,25 @@ export function preferredAudioIndex(tracks, audioTrack) {
   if (audioTrack === 'sub') return tracks.findIndex((t) => !EN_AUDIO(t.lang, t.name));
   return -1;
 }
+
+// Caption files often ship several tracks for one language (full dialogue plus
+// a signs-only track). Group the indexes that share a primary language code.
+export function sameLanguageIndexes(tracks, index) {
+  const lang = String(tracks?.[index]?.lang || '').slice(0, 2).toLowerCase();
+  return (tracks || [])
+    .map((t, i) => ({ t, i }))
+    .filter(({ t }) => String(t.lang || '').slice(0, 2).toLowerCase() === lang)
+    .map(({ i }) => i);
+}
+
+// Some providers flag a signs-only track as default. Once the candidates are
+// parsed, prefer another track only when it is clearly fuller (minGain cues),
+// so two dialogue tracks with small differences keep the current selection.
+export function pickFullestIndex(indexes, cueCounts, currentIndex, minGain = 20) {
+  let best = currentIndex;
+  for (const i of indexes || []) {
+    if ((cueCounts?.[i] ?? 0) > (cueCounts?.[best] ?? 0)) best = i;
+  }
+  if (best === currentIndex) return currentIndex;
+  return (cueCounts?.[best] ?? 0) >= (cueCounts?.[currentIndex] ?? 0) + minGain ? best : currentIndex;
+}

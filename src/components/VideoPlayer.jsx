@@ -4,7 +4,7 @@ import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Vo
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
 import { mediaErrorMessage, streamErrorMessage } from '../utils/helpers';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly, sameLanguageIndexes, pickFullestIndex } from '../utils/videoTracks';
 
 const hlsDescribe = (s) => ({ lang: s.lang, label: s.name });
 
@@ -224,6 +224,11 @@ export default function VideoPlayer({
   const activeExternalSubtitleRef = useRef(-1);
   const nativeFullscreenSubtitleRef = useRef(-1);
   const retriedRef = useRef({});
+  // Initial subtitle choice: some providers mark a signs-only track as
+  // default, so once same-language tracks are parsed we may upgrade it.
+  // A manual pick always wins.
+  const autoPickedSubRef = useRef(false);
+  const userPickedSubRef = useRef(false);
   const initialExtRef = useRef(pickInitialSubtitle(extSubtitles));
   const [doubleTapSide, setDoubleTapSide] = useState(null);
   const hideControlsTimer = useRef(null);
@@ -379,7 +384,10 @@ export default function VideoPlayer({
     if (!video || extSubtitles.length === 0) return;
     const initial = initialExtRef.current;
     let timer = null;
-    ensureParsedCues(initial);
+    autoPickedSubRef.current = false;
+    // Parse every track in the initial track's language so a signs-only
+    // default can be compared against the full dialogue track.
+    for (const i of sameLanguageIndexes(extSubtitles, initial)) ensureParsedCues(i);
     const apply = () => {
       // iOS draws subtitles natively; its sync effect owns the track modes
       if (!IS_IOS) {
@@ -399,7 +407,28 @@ export default function VideoPlayer({
       video.removeEventListener('loadedmetadata', apply);
       if (timer) clearTimeout(timer);
     };
-  }, [src, extSubtitles.length, verifyTrack, ensureParsedCues]);
+  }, [src, extSubtitles, verifyTrack, ensureParsedCues]);
+
+  // Some providers flag a signs-only track as default while the full
+  // dialogue track sits beside it. Once the same-language tracks are parsed,
+  // upgrade the initial choice unless the user picked one or the other track
+  // is only marginally fuller.
+  useEffect(() => {
+    if (autoPickedSubRef.current || userPickedSubRef.current) return;
+    if (selectedSub?.kind !== 'ext') return;
+    const indexes = sameLanguageIndexes(extSubtitles, selectedSub.index);
+    if (indexes.length < 2) return;
+    const settled = (i) => parsedTracks[i] && parsedTracks[i].status !== 'loading';
+    if (!indexes.every(settled)) return;
+    const counts = {};
+    for (const i of indexes) counts[i] = parsedTracks[i].cues.length;
+    const best = pickFullestIndex(indexes, counts, selectedSub.index);
+    if (best === selectedSub.index) return;
+    autoPickedSubRef.current = true;
+    dbg(`subs auto-pick #${best} (${counts[best]} cues) over #${selectedSub.index} (${counts[selectedSub.index]} cues)`);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upgrade after the async parse settles
+    setSelectedSub({ kind: 'ext', index: best });
+  }, [parsedTracks, selectedSub, extSubtitles, dbg]);
 
 const initHls = useCallback(() => {
     const video = videoRef.current;
@@ -1067,6 +1096,7 @@ const initHls = useCallback(() => {
   }, [activeExtIdx, activeExtEntry, overlayInline, extSubtitles, dbg]);
 
   const selectSubtitle = useCallback((optIdx) => {
+    userPickedSubRef.current = true;
     if (optIdx === -1) {
       if (hlsRef.current && subtitles.length) {
         hlsRef.current.subtitleTrack = -1;
