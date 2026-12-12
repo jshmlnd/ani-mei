@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from './videoTracks.js';
+import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly, sameLanguageIndexes, pickFullestIndex } from './videoTracks.js';
 
 test('identifies the selected external subtitle for native fullscreen', () => {
   const options = [
@@ -48,6 +48,21 @@ test('initial subtitle skips a default Signs & Songs track for real dialogue', (
   assert.equal(pickInitialSubtitle([{ label: 'X', url: '/track_3_Signs___Songs_eng.vtt', isDefault: true }, { label: 'English' }]), 1);
   // only signs-only tracks: still pick one rather than none
   assert.equal(pickInitialSubtitle([{ label: 'English (Signs & Songs)', isDefault: true }]), 0);
+});
+
+test('sameLanguageIndexes groups tracks by primary language', () => {
+  const tracks = [{ lang: 'en' }, { lang: 'en-US' }, { lang: 'es' }, {}];
+  assert.deepEqual(sameLanguageIndexes(tracks, 0), [0, 1]);
+  assert.deepEqual(sameLanguageIndexes(tracks, 2), [2]);
+  assert.deepEqual(sameLanguageIndexes(tracks, 3), [3]);
+});
+
+test('pickFullestIndex upgrades only when another track is clearly fuller', () => {
+  const counts = { 0: 14, 1: 333, 2: 20 };
+  assert.equal(pickFullestIndex([0, 1, 2], counts, 0), 1); // signs-only default -> dialogue
+  assert.equal(pickFullestIndex([0, 2], counts, 2), 2); // +6 cues is not clear enough
+  assert.equal(pickFullestIndex([0], counts, 0), 0);
+  assert.equal(pickFullestIndex([0, 1], counts, 1), 1);
 });
 
 test('preferredAudioIndex picks Japanese for sub and English for dub', () => {
