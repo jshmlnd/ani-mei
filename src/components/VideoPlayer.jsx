@@ -4,7 +4,6 @@ import { AlertTriangle, Play, Pause, SkipBack, SkipForward, VolumeX, Volume1, Vo
 import SubtitleOverlay from './SubtitleOverlay';
 import { parseVtt } from '../utils/vtt';
 import { mediaErrorMessage, streamErrorMessage } from '../utils/helpers';
-import { repairSegmentUrl } from '../api/streamRepair';
 import { getExternalSubtitleIndex, findSubtitleOption, pickInitialSubtitle, preferredAudioIndex, englishOnly } from '../utils/videoTracks';
 
 const hlsDescribe = (s) => ({ lang: s.lang, label: s.name });
@@ -276,11 +275,11 @@ export default function VideoPlayer({
     showControlsRef.current = showControls;
   }, [showControls]);
 
-  // HLS source contract: `src` is either the Worker-proxied m3u8 URL
-  // (https://aniko-backend.rk18109ry.workers.dev/api/proxy/m3u8?token=...,
-  // supplied by getEpisodeStream) so .ts segments flow through the Worker,
-  // or a direct CDN m3u8. Either way the browser loads it as-is — there is
-  // no other proxy layer. Embed pages are never passed here.
+  // HLS source contract: `src` is a TryEmbed proxy URL
+  // (ANIME_API/hls/<base64url of the upstream m3u8>), from the stream's
+  // `proxyUrl` or built with hlsProxyUrl when it has none. The proxy rewrites
+  // playlist and segment URLs itself, so the browser loads `src` as-is.
+  // Embed pages are never passed here.
 
   // Show only our own <track> element at activeExtIndex (-1 = hide all).
   // Uses el.track so HLS-managed TextTracks are never touched by index.
@@ -503,12 +502,6 @@ const initHls = useCallback(() => {
 
     if (Hls.isSupported()) {
       const hls = new Hls({
-        loader: class extends Hls.DefaultConfig.loader {
-          load(context, config, callbacks) {
-            context.url = repairSegmentUrl(context.url, src);
-            super.load(context, config, callbacks);
-          }
-        },
         maxBufferLength: 15,
         maxMaxBufferLength: 60,
         startLevel: -1,
@@ -533,7 +526,7 @@ const initHls = useCallback(() => {
       engineRef.current = 'hls.js';
       dbg('engine: hls.js');
 
-      const playUrl = src; // already the Worker-proxied m3u8 when available
+      const playUrl = src; // TryEmbed /hls proxy URL (see the source contract above)
       hls.loadSource(playUrl);
       try {
         hls.attachMedia(video);

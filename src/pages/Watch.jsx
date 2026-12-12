@@ -12,8 +12,8 @@ import {
   getAnimeById,
   getDisplayTitle,
   getEpisodeCount,
-  getEpisodeStream,
-  getTracksForEpisode,
+  getTryEmbedStream,
+  resolveAniListId,
 } from '../api/apiService';
 import { stripHtml, formatDate } from '../utils/helpers';
 import VideoPlayer from '../components/VideoPlayer';
@@ -29,7 +29,9 @@ export default function Watch() {
   const [anime, setAnime] = useState(null);
   const [episode, setEpisode] = useState(1);
   const [track, setTrack] = useState('sub');
-  const [stream, setStream] = useState(null);
+  const [providers, setProviders] = useState([]);
+  const [providerId, setProviderId] = useState(null);
+  const [qualityIndex, setQualityIndex] = useState(0);
   const [streamLoading, setStreamLoading] = useState(false);
   const [streamError, setStreamError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -65,8 +67,11 @@ export default function Watch() {
         // ?ep=N resumes a show from the Continue row
         setEpisode(Math.max(1, parseInt(new URLSearchParams(window.location.search).get('ep'), 10) || 1));
         setTrack('sub');
-        setStream(null);
         setStreamError(null);
+        // Don't show the previous anime's stream while this one loads.
+        setProviders([]);
+        setProviderId(null);
+        setQualityIndex(0);
         const data = await getAnimeById(id);
         if (!cancelled) setAnime(data);
       } catch {
@@ -96,30 +101,23 @@ export default function Watch() {
 
   const totalEpisodes = anime ? getEpisodeCount(anime) : 0;
 
-  // Current catalog episode entry (id used by /api/stream/catalog/:epId)
-  const currentEpEntry = useMemo(() => {
-    if (!anime || !Array.isArray(anime.episodesList)) return null;
-    return anime.episodesList.find((e) => e.number === episode) || null;
-  }, [anime, episode]);
+  // Effective track
+  const effectiveTrack = track === 'dub' ? 'dub' : 'sub';
 
-  const availableTracks = useMemo(
-    () => (anime ? getTracksForEpisode(anime, currentEpEntry) : ['sub']),
-    [anime, currentEpEntry]
-  );
-
-  // Effective track — falls back to the first available track when the
-  // preferred one isn't offered for this episode (derived, no effect needed)
-  const effectiveTrack = availableTracks.includes(track) ? track : (availableTracks[0] || 'sub');
-
-  // ServerSelector adapter — the backend exposes SUB/DUB tracks per episode
-  const servers = useMemo(() => {
-    const groups = {};
-    for (const t of availableTracks) {
-      groups[t] = [{ id: t, linkId: t, name: 'MegaPlay', type: t, track: t }];
-    }
-    return groups;
-  }, [availableTracks]);
+  // ServerSelector adapter
+  const servers = useMemo(() => ({
+    sub: [{ id: 'sub', linkId: 'sub', name: 'TryEmbed', type: 'sub', track: 'sub' }],
+    dub: [{ id: 'dub', linkId: 'dub', name: 'TryEmbed', type: 'dub', track: 'dub' }],
+  }), []);
   const selectedServer = servers[effectiveTrack]?.[0] || null;
+
+  // ---- Selected stream (derived from the provider list) ----
+  const provider = providers.find((p) => p.id === providerId) || providers[0] || null;
+  const qualities = provider?.streams || [];
+  const selectedStream = qualities[qualityIndex] || qualities[0] || null;
+  const stream = selectedStream
+    ? { m3u8: selectedStream.proxyUrl, subtitles: provider.captions, intro: null, outro: null }
+    : null;
 
   // ---- Watch together ----
   const together = useWatchTogether({
@@ -177,32 +175,72 @@ export default function Watch() {
   // Only the latest request may land: switching 8 -> 2 while 8 is still
   // loading must not let 8's slower response overwrite episode 2.
   const streamReqRef = useRef(0);
-  const fetchStream = useCallback(async () => {
+  const anilistIdRef = useRef({ key: null, id: null });
+  const fetchStream = useCallback(async ({ fresh = false, server = null } = {}) => {
     const req = ++streamReqRef.current;
     setStreamLoading(true);
     setStreamError(null);
-    setStream(null);
+    setProviders([]);
+    setQualityIndex(0);
+    setProviderId(server);
     try {
-      const data = await getEpisodeStream({
-        catalogEpId: currentEpEntry?.id || null,
-        aniId: anime?.aniId || null,
-        malId: anime?.malId || null,
-        episode,
-        track: effectiveTrack,
-      });
-      if (req === streamReqRef.current) setStream(data);
+      if (anilistIdRef.current.key !== anime.id) {
+        anilistIdRef.current = { key: anime.id, id: await resolveAniListId(anime) };
+      }
+      const anilistId = anilistIdRef.current.id;
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const list = await getTryEmbedStream({
+            anilistId,
+            episode,
+            audio: effectiveTrack,
+            server,
+            fresh: attempt === 0 ? fresh : true,
+          });
+          if (req === streamReqRef.current) {
+            setProviders(list);
+            setProviderId((current) => {
+              if (server && list.some((p) => p.id === server)) return server;
+              if (list.some((p) => p.id === current)) return current;
+              return list[0]?.id ?? null;
+            });
+          }
+          return;
+        } catch (e) {
+          lastError = e;
+          // Superseded while this attempt was in flight: don't retry.
+          if (req !== streamReqRef.current) return;
+        }
+      }
+      throw lastError;
     } catch (e) {
       if (req === streamReqRef.current) setStreamError(e?.message || 'Failed to load stream — try another server or episode');
     } finally {
       if (req === streamReqRef.current) setStreamLoading(false);
     }
-  }, [anime, currentEpEntry, episode, effectiveTrack]);
+  }, [anime, episode, effectiveTrack]);
+
+  // Stable across renders: VideoPlayer re-initialises HLS whenever this changes.
+  const handleStreamRefresh = useCallback(
+    () => fetchStream({ fresh: true, server: provider?.id || null }),
+    [fetchStream, provider?.id],
+  );
 
   useEffect(() => {
     if (!anime) return;
     const timer = setTimeout(fetchStream, 0);
     return () => clearTimeout(timer);
-  }, [anime, episode, effectiveTrack, currentEpEntry, fetchStream]);
+  }, [anime, episode, effectiveTrack, fetchStream]);
+
+  const handleProviderSelect = (p) => {
+    setProviderId(p.id);
+    setQualityIndex(0);
+  };
+
+  const handleQualitySelect = (i) => {
+    setQualityIndex(i);
+  };
 
   const handleEpisodeChange = (ep) => {
     const max = Math.max(1, totalEpisodes || 1);
@@ -302,14 +340,12 @@ export default function Watch() {
             ) : (
               <div className="overflow-hidden border border-[var(--border-subtle)]">
                 <VideoPlayer
-                  key={`${anime.id}-${episode}-${effectiveTrack}`}
+                  key={`${anime.id}-${episode}-${effectiveTrack}-${provider?.id || 'none'}-${qualityIndex}`}
                   src={stream.m3u8}
                   extSubtitles={stream.subtitles}
-                  intro={stream.intro}
-                  outro={stream.outro}
                   poster={anime.bannerImage || anime.coverImage?.large || anime.poster}
                   title={`${title} - Episode ${episode}`}
-                  onStreamRefresh={fetchStream}
+                  onStreamRefresh={handleStreamRefresh}
                   audioTrack={effectiveTrack}
                   onVideoReady={setVideoEl}
                 />
@@ -383,6 +419,12 @@ export default function Watch() {
                 }}
                 loading={false}
                 error={null}
+                providers={providers.map((p) => ({ id: p.id, name: p.name, type: p.type }))}
+                selectedProviderId={provider?.id || null}
+                onProviderSelect={handleProviderSelect}
+                qualities={qualities.map((s, i) => ({ index: i, label: s.quality || (s.height ? `${s.height}p` : `Stream ${i + 1}`) }))}
+                selectedQualityIndex={qualityIndex}
+                onQualitySelect={handleQualitySelect}
               />
               {anime.aniId && (
                 <p className="mt-3 text-xs text-[var(--text-muted)] truncate">

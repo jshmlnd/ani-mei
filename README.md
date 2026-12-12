@@ -25,6 +25,7 @@ TODO
 heroku login
 heroku create
 heroku config:set VITE_STREAM_API_BASE=https://aniko-backend.rk18109ry.workers.dev
+heroku config:set VITE_ANIME_API_BASE=https://animeiapi.jshmlnd.space
 git push heroku main
 heroku open
 ```

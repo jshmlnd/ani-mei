@@ -1,15 +1,13 @@
 import { fetchJSON } from './http';
-import { repairProxiedUrl, probeHlsStream, swapHost } from './streamRepair';
-import { collectSubtitleEntries } from '../utils/subtitleSources';
-import { englishOnly } from '../utils/videoTracks';
+import { tryEmbedUrl, normalizeProviders } from './tryembed';
 
 // Aniko Backend v2.0 — https://aniko-backend.rk18109ry.workers.dev
 //   Catalog : /api/catalog/recent?page=&per_page=  /api/catalog/series/:id
-//   Stream  : /api/stream/catalog/:epId/:track  /api/stream/ani/:aniId/:ep/:track
-//            /api/stream/mal/:malId/:ep/:track
+// Streams come from TryEmbed (VITE_ANIME_API_BASE, default animeiapi.jshmlnd.space).
 // Listings + search: AniList GraphQL first, Jikan (MyAnimeList) fallback,
 // catalog pool as last resort. Cards carry `ani-` / `mal-` / catalog ids.
 const STREAM_API = import.meta.env.VITE_STREAM_API_BASE || 'https://aniko-backend.rk18109ry.workers.dev';
+const ANIME_API = (import.meta.env && import.meta.env.VITE_ANIME_API_BASE) || 'https://animeiapi.jshmlnd.space';
 
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 1000;
@@ -328,6 +326,7 @@ const ANILIST_API = 'https://graphql.anilist.co';
 
 const MEDIA_FIELDS = `
   id
+  idMal
   title { romaji english native }
   coverImage { large medium }
   bannerImage
@@ -416,7 +415,7 @@ export function normalizeAniListMedia(m) {
     kind: 'ani',
     catalogId: null,
     aniId: String(m.id),
-    malId: null,
+    malId: m.idMal ? String(m.idMal) : null,
     title: {
       english: m.title?.english || m.title?.romaji || 'Unknown',
       romaji: m.title?.romaji || m.title?.english || 'Unknown',
@@ -798,94 +797,25 @@ export async function getAnimeById(id) {
 // ============================
 // Streaming
 // ============================
-export function getTracksForEpisode(anime, epEntry) {
-  if (anime?.kind === 'catalog') {
-    const fromEp = epEntry?.tracks?.length ? epEntry.tracks : null;
-    if (fromEp) return fromEp.includes('dub') ? ['sub', 'dub'] : ['sub'];
-    const tracks = [];
-    if (anime.hasSub) tracks.push('sub');
-    if (anime.hasDub) tracks.push('dub');
-    return tracks.length ? tracks : ['sub'];
+export async function resolveAniListId(anime) {
+  const aniId = parseInt(anime?.aniId, 10);
+  if (!Number.isNaN(aniId)) return aniId;
+  const malId = parseInt(anime?.malId, 10);
+  if (!Number.isNaN(malId)) {
+    const data = await post('query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { id } }', { idMal: malId });
+    if (data?.Media?.id) return data.Media.id;
   }
-  // AniList-routed titles: SUB is guaranteed, DUB is attempted
-  return ['sub', 'dub'];
+  throw new Error('No AniList id for this title');
 }
 
-export async function getEpisodeStream({ catalogEpId = null, aniId = null, malId = null, episode = 1, track = 'sub' }) {
-  let url;
-  if (catalogEpId) {
-    url = `${STREAM_API}/api/stream/catalog/${encodeURIComponent(catalogEpId)}/${track}`;
-  } else if (aniId) {
-    url = `${STREAM_API}/api/stream/ani/${encodeURIComponent(aniId)}/${encodeURIComponent(episode)}/${track}`;
-  } else if (malId) {
-    url = `${STREAM_API}/api/stream/mal/${encodeURIComponent(malId)}/${encodeURIComponent(episode)}/${track}`;
-  } else {
-    throw new Error('No stream identifiers');
-  }
-  const { data } = await fetchWithRetry(url, { timeout: 25000, responseType: 'json' });
-  if (!data?.success) throw new Error(data?.error || 'No stream found');
-  const src = Array.isArray(data.sources) ? data.sources[0] : null;
-  // Prefer the worker-proxied HLS URL — direct CDN links often 403 in browsers
-  let m3u8 = src?.proxy_url || src?.url || data.stream_url || '';
-  if (!m3u8) throw new Error('Stream has no playable URL');
-
-  // Self-heal when megaplay rotates its CDN fleet: the backend pins each
-  // stream/subtitle URL to one CDN host, and when that host is retired every
-  // proxied request answers "Upstream m3u8 error: 404" even though the file
-  // is alive on the current host at the same path. Verify via the proxy and,
-  // if dead, rebuild on megaplay's currently-healthy host (check_domain.json
-  // serves CORS \*). Repairs BOTH the play URL and its subtitle URLs.
-  const rebuildWith = (rawUpstream) => (healthyHost) => {
-    const next = swapHost(rawUpstream, healthyHost);
-    return `${STREAM_API}/api/proxy/m3u8?url=${encodeURIComponent(next)}`;
-  };
-  const upstreamM3u8 = src?.url || data.stream_url || '';
-  // Chain probe (master -> variant -> segment): the CDN can serve manifests
-  // fine while its segment host 403s, so a manifest-only probe would "heal"
-  // nothing and the player would hit a ts-403 wall immediately.
-  const healedM3u8 = upstreamM3u8 ? await repairProxiedUrl({ probeUrl: m3u8, probe: probeHlsStream, rebuild: rebuildWith(upstreamM3u8) }) : m3u8;
-  if (healedM3u8) m3u8 = healedM3u8;
-
-  const vttProxy = (u) => (u ? `${STREAM_API}/api/proxy/vtt?url=${encodeURIComponent(u)}` : '');
-  const VALID_KINDS = ['subtitles', 'captions', 'descriptions'];
-  return {
-    m3u8,
-    url: data.stream_url || m3u8,
-    // Shape-agnostic: providers vary (url/file/src + label/name/lang)
-    subtitles: await Promise.all(englishOnly(
-      collectSubtitleEntries(data, src),
-      (s) => ({ lang: s.lang || s.language, label: s.label || s.name || s.language }),
-    ).map(async (s) => {
-      const rawUrl = s.url || s.file || s.src || s.uri || '';
-      const kind = VALID_KINDS.includes(s.kind) ? s.kind : 'subtitles';
-      let proxiedUrl = s.proxy_url || s.proxyUrl || vttProxy(rawUrl);
-      // Subtitles live on the same rotatable CDN path as the video — heal them too
-      if (rawUrl && proxiedUrl) {
-        const healedSub = await repairProxiedUrl({
-          probeUrl: proxiedUrl,
-          rebuild: (healthyHost) => vttProxy(swapHost(rawUrl, healthyHost)),
-        });
-        if (healedSub) proxiedUrl = healedSub;
-      }
-      return {
-        url: rawUrl,
-        // Prefer the backend's own routed proxy URL when provided
-        proxiedUrl,
-        rawUrl,
-        label: s.label || s.name || s.language || (s.lang ? String(s.lang).toUpperCase() : '') || 'Subtitles',
-        lang: s.lang || s.language || '',
-        kind,
-        isDefault: !!s.default,
-      };
-    })),
-    intro: data.intro && data.intro.end > 0 ? { start: data.intro.start || 0, end: data.intro.end } : null,
-    outro: data.outro && data.outro.end > 0 ? { start: data.outro.start || 0, end: data.outro.end } : null,
-    sourceInfo: {
-      provider: data.provider || '',
-      server: src?.server || '',
-      domain: (() => { try { return new URL(data.stream_url || '').hostname; } catch { return ''; } })(),
-    },
-  };
+export async function getTryEmbedStream({ anilistId, episode, audio = 'sub', server = null, fresh = false }) {
+  if (!anilistId) throw new Error('No AniList id for this title');
+  const url = tryEmbedUrl({ base: ANIME_API, anilistId, episode, audio, server, fresh });
+  const data = await fetchJSON(url, { timeout: 30000 });
+  if (data?.success === false) throw new Error(data.details || data.error || 'No stream found');
+  const providers = normalizeProviders(ANIME_API, data?.data);
+  if (!providers.length) throw new Error('No playable stream found');
+  return providers;
 }
 
 // ============================
