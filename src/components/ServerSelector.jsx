@@ -37,6 +37,12 @@ export default function ServerSelector({
   onSelect,
   loading = false,
   error = null,
+  providers = [],
+  selectedProviderId = null,
+  onProviderSelect = null,
+  qualities = [],
+  selectedQualityIndex = 0,
+  onQualitySelect = null,
 }) {
   const serverKeys = orderKeys(Object.keys(servers || {}));
   const hasServers = serverKeys.length > 0;
@@ -112,6 +118,60 @@ export default function ServerSelector({
           );
         })}
       </div>
+
+      {providers.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <Server className="w-3 h-3 text-[var(--text-muted)]" />
+            <span className="text-xs tracking-widest text-[var(--text-muted)] uppercase">
+              Providers
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {providers.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => onProviderSelect?.(p)}
+                className={`px-3.5 py-1.5 text-xs  cursor-pointer  border transition-all duration-200 ${
+                  p.id === selectedProviderId
+                    ? 'bg-[var(--accent)] text-[var(--r0)] border-[var(--accent)]  '
+                    : ' text-[var(--text-muted)] border-[var(--border-subtle)] hover:bg-[var(--r3)] hover:text-[var(--r7)] hover:border-[var(--r4)]'
+                }`}
+                title={p.name}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {qualities.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <Film className="w-3 h-3 text-[var(--text-muted)]" />
+            <span className="text-xs tracking-widest text-[var(--text-muted)] uppercase">
+              Quality
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {qualities.map((q) => (
+              <button
+                key={q.index}
+                onClick={() => onQualitySelect?.(q.index)}
+                className={`px-3.5 py-1.5 text-xs  cursor-pointer  border transition-all duration-200 ${
+                  q.index === selectedQualityIndex
+                    ? 'bg-[var(--accent)] text-[var(--r0)] border-[var(--accent)]  '
+                    : ' text-[var(--text-muted)] border-[var(--border-subtle)] hover:bg-[var(--r3)] hover:text-[var(--r7)] hover:border-[var(--r4)]'
+                }`}
+                title={q.label}
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {selected && (
         <div className="flex items-center gap-2.5 pt-3 border-t border-[var(--border-subtle)] mt-3">
