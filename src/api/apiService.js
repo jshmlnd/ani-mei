@@ -808,6 +808,9 @@ export async function resolveAniListId(anime) {
   throw new Error('No AniList id for this title');
 }
 
+// Hand-supplied captions for episodes where the provider has none (files in public/subtitles).
+const LOCAL_CAPTIONS = { '182255/1/dub': '/subtitles/ani-182255-ep1.dub.en.vtt' };
+
 export async function getTryEmbedStream({ anilistId, episode, audio = 'sub', server = null, fresh = false }) {
   if (!anilistId) throw new Error('No AniList id for this title');
   const url = tryEmbedUrl({ base: ANIME_API, anilistId, episode, audio, server, fresh });
@@ -815,7 +818,11 @@ export async function getTryEmbedStream({ anilistId, episode, audio = 'sub', ser
   if (data?.success === false) throw new Error(data.details || data.error || 'No stream found');
   const providers = normalizeProviders(ANIME_API, data?.data);
   if (!providers.length) throw new Error('No playable stream found');
-  return providers;
+  const local = LOCAL_CAPTIONS[`${anilistId}/${episode}/${audio}`];
+  if (!local) return providers;
+  // First and default, so the player picks it over the signs-only track.
+  const caption = { url: local, label: 'English (dub)', lang: 'en', kind: 'subtitles', isDefault: true };
+  return providers.map((p) => ({ ...p, captions: [caption, ...p.captions] }));
 }
 
 // ============================
