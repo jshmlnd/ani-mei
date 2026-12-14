@@ -666,6 +666,7 @@ const initHls = useCallback(() => {
         }
 
         if (data.fatal) {
+          dbg(`hls fatal: ${data.type} ${data.details}`);
           switch (data.type) {
             case Hls.ErrorTypes.NETWORK_ERROR: {
               const isPlaylist = data.details === 'manifestLoadError' || data.details === 'levelLoadError';
@@ -703,7 +704,10 @@ const initHls = useCallback(() => {
             case Hls.ErrorTypes.MEDIA_ERROR:
               if (hlsRetryRef.current < MAX_HLS_RETRIES) {
                 hlsRetryRef.current++;
+                const wasPlaying = !video.paused;
                 hls.recoverMediaError();
+                // Reattaching the media pauses the element; resume if the error interrupted playback.
+                if (wasPlaying) video.play().catch(() => {});
               } else {
                 setError('Video decode error — try a different quality or server');
                 hls.destroy();
