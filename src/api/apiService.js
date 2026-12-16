@@ -1,5 +1,5 @@
 import { fetchJSON } from './http';
-import { tryEmbedUrl, normalizeProviders } from './tryembed';
+import { tryEmbedUrl, normalizeProviders, solvePow } from './tryembed';
 
 // Aniko Backend v2.0 — https://aniko-backend.rk18109ry.workers.dev
 //   Catalog : /api/catalog/recent?page=&per_page=  /api/catalog/series/:id
@@ -814,7 +814,12 @@ const LOCAL_CAPTIONS = { '182255/1/dub': '/subtitles/ani-182255-ep1.dub.en.vtt' 
 export async function getTryEmbedStream({ anilistId, episode, audio = 'sub', server = null, fresh = false }) {
   if (!anilistId) throw new Error('No AniList id for this title');
   const url = tryEmbedUrl({ base: ANIME_API, anilistId, episode, audio, server, fresh });
-  const data = await fetchJSON(url, { timeout: 30000 });
+  let data = await fetchJSON(url, { timeout: 30000 });
+  if (data?.success && data.challenge) {
+    const pow = await solvePow(data.challenge);
+    const solved = new URLSearchParams({ pow: String(pow), state: data.challenge.state });
+    data = await fetchJSON(`${url}&${solved}`, { timeout: 30000 });
+  }
   if (data?.success === false) throw new Error(data.details || data.error || 'No stream found');
   const providers = normalizeProviders(ANIME_API, data?.data);
   if (!providers.length) throw new Error('No playable stream found');
