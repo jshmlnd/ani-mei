@@ -822,7 +822,7 @@ export async function getTryEmbedStream({ anilistId, episode, audio = 'sub', ser
   }
   if (data?.success === false) throw new Error(data.details || data.error || 'No stream found');
   const providers = normalizeProviders(ANIME_API, data?.data);
-  if (!providers.length) throw new Error('No playable stream found');
+  if (!providers.length) throw new Error(audio === 'dub' ? 'No English dub for this episode yet — try SUB' : 'No playable stream found');
   const local = LOCAL_CAPTIONS[`${anilistId}/${episode}/${audio}`];
   if (!local) return providers;
   // First and default, so the player picks it over the signs-only track.
